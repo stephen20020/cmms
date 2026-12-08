@@ -1,14 +1,19 @@
 package com.grash.service;
 
+import com.grash.dto.RequestApproveDTO;
 import com.grash.dto.WorkflowPatchDTO;
 import com.grash.exception.CustomException;
 import com.grash.mapper.WorkflowMapper;
 import com.grash.model.*;
 import com.grash.model.enums.ApprovalStatus;
+import com.grash.model.enums.AssetStatus;
 import com.grash.model.enums.workflow.WFMainCondition;
-import com.grash.repository.WorkflowRepository;
+import com.grash.repository.*;
 import com.grash.utils.AuditComparator;
+import com.grash.utils.Sanitizer;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -22,19 +27,29 @@ import java.util.stream.Collectors;
 public class WorkflowService {
     private final WorkflowRepository workflowRepository;
     private final WorkflowMapper workflowMapper;
-    private final WorkOrderService workOrderService;
-    private final RequestService requestService;
-    private final AssetService assetService;
-    private final PurchaseOrderService purchaseOrderService;
+    private final WorkOrderRepository workOrderRepository;
+    private final RequestRepository requestRepository;
+    private final AssetRepository assetRepository;
+    private final PurchaseOrderRepository purchaseOrderRepository;
+    private RequestService requestService;
+    private final UserRepository userRepository;
+
+    @Autowired
+    public void setRequestService(@Lazy RequestService requestService) {
+        this.requestService = requestService;
+    }
 
     public Workflow create(Workflow Workflow) {
+        Sanitizer.sanitizeWorkflow(Workflow);
         return workflowRepository.save(Workflow);
     }
 
     public Workflow update(Long id, WorkflowPatchDTO workflowsPatchDTO) {
         if (workflowRepository.existsById(id)) {
             Workflow savedWorkflow = workflowRepository.findById(id).get();
-            return workflowRepository.save(workflowMapper.updateWorkflow(savedWorkflow, workflowsPatchDTO));
+            Workflow updatedWorkflow = workflowMapper.updateWorkflow(savedWorkflow, workflowsPatchDTO);
+            Sanitizer.sanitizeWorkflow(updatedWorkflow);
+            return workflowRepository.save(updatedWorkflow);
         } else throw new CustomException("Not found", HttpStatus.NOT_FOUND);
     }
 
@@ -89,7 +104,7 @@ public class WorkflowService {
                 default:
                     break;
             }
-            workOrderService.save(workOrder);
+            workOrderRepository.save(workOrder);
         }
     }
 
@@ -121,10 +136,19 @@ public class WorkflowService {
                 case ASSIGN_PRIORITY:
                     request.setPriority(action.getPriority());
                     break;
+                case APPROVE:
+                    Optional<User> companyOwner = userRepository.findCompanyOwner(workflow.getCompany().getId());
+                    if (companyOwner.isEmpty()) {
+                        break;
+                    }
+                    RequestApproveDTO approveDTO = new RequestApproveDTO();
+                    approveDTO.setAssetStatus(AssetStatus.DOWN);
+                    requestService.approveFromWorkflow(request.getId(), approveDTO, companyOwner.get());
+                    break;
                 default:
                     break;
             }
-            requestService.save(request);
+            requestRepository.save(request);
         }
     }
 
@@ -147,7 +171,7 @@ public class WorkflowService {
                 default:
                     break;
             }
-            purchaseOrderService.save(purchaseOrder);
+            purchaseOrderRepository.save(purchaseOrder);
         }
     }
 
@@ -176,7 +200,7 @@ public class WorkflowService {
                     Asset asset = task.getWorkOrder().getAsset();
                     if (asset != null) {
                         asset.setStatus(action.getAssetStatus());
-                        assetService.save(asset);
+                        assetRepository.save(asset);
                     }
                     break;
                 default:

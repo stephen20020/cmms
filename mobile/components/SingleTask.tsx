@@ -10,13 +10,14 @@ import {
   useTheme
 } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import useAuth from '../hooks/useAuth';
 import debounce from 'lodash.debounce';
 import { SheetManager } from 'react-native-actions-sheet';
 import { PermissionEntity } from '../models/role';
 import { PlanFeature } from '../models/subscriptionPlan';
 import { Image, StyleSheet, TouchableOpacity } from 'react-native';
+import { sanitizeDecimalInput } from '../utils/validators';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types';
@@ -67,8 +68,7 @@ export default function SingleTask({
       task.taskBase.taskType === 'METER' ||
       task.taskBase.taskType === 'NUMBER'
     ) {
-      formattedValue =
-        newValue?.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1') ?? '';
+      formattedValue = sanitizeDecimalInput(newValue);
       setInputValue(formattedValue);
     } else {
       setInputValue(formattedValue);
@@ -80,6 +80,10 @@ export default function SingleTask({
     () => debounce(changeHandler, 1000),
     [task.id, task.taskBase.taskType]
   );
+
+  useEffect(() => {
+    setInputValue(task.value?.toString() ?? '');
+  }, [task.value]);
 
   const onValueChange = (value: string | number) => {
     if (!readOnly) handleChange?.(value, task.id);
@@ -209,6 +213,7 @@ export default function SingleTask({
             label={t('value')}
             value={inputValue}
             mode="outlined"
+            keyboardType="decimal-pad"
             disabled={readOnly}
             dense={compact}
           />

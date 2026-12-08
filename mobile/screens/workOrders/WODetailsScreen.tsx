@@ -86,6 +86,7 @@ import { AudioPlayer } from '../../components/AudioPlayer';
 import { Task } from '../../models/tasks';
 import { getErrorMessage } from '../../utils/api';
 import { showMutationResult } from '../../utils/offlineFeedback';
+import { matchesSearch } from '../../utils/search';
 import ImageView from 'react-native-image-viewing';
 import { getCustomFieldValuesForDetails } from '../../models/form';
 import CommentItem from '../../components/CommentItem';
@@ -588,9 +589,7 @@ export default function WODetailsScreen({
   const filteredUsers = (
     mentionKeyword
       ? usersMini.filter((user) =>
-          `${user.firstName} ${user.lastName}`
-            .toLowerCase()
-            .includes(mentionKeyword.toLowerCase())
+          matchesSearch(`${user.firstName} ${user.lastName}`, mentionKeyword)
         )
       : usersMini
   ).map((user) => ({
@@ -815,7 +814,7 @@ export default function WODetailsScreen({
           {renderConfirmDelete()}
           {renderConfirmArchive()}
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 0}
             style={styles.container}
           >
@@ -1128,6 +1127,7 @@ export default function WODetailsScreen({
                             onPress={() =>
                               navigation.navigate('SelectParts', {
                                 onChange: (selectedParts) => {
+                                  // throw new Error('nuuur');
                                   dispatch(
                                     editWOPartQuantities(
                                       id,
@@ -1319,7 +1319,8 @@ export default function WODetailsScreen({
                                   }, 100);
                                 }}
                                 placeholder={t('add_comment_placeholder')}
-                                style={{ flex: 1 }}
+                                placeholderTextColor={theme.colors.onSurfaceVariant}
+                                style={{ flex: 1, color: theme.colors.onSurface }}
                                 {...textInputProps}
                               />
                             </View>

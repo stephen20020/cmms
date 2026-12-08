@@ -22,6 +22,7 @@ import { getChecklists } from '../../slices/checklist';
 import { useDispatch, useSelector } from '../../store';
 import { Checklist } from '../../models/checklists';
 import { spacing } from '../../theme/tokens';
+import { matchesSearch } from '../../utils/search';
 
 export default function SelectChecklistsModal({
   navigation,
@@ -51,7 +52,7 @@ export default function SelectChecklistsModal({
   }, [navigation, preview, t]);
 
   const filteredChecklists = checklists.filter((mini) =>
-    mini.name.toLowerCase().includes(searchQuery.toLowerCase().trim())
+    matchesSearch(mini.name, searchQuery)
   );
 
   const applyChecklist = () => {

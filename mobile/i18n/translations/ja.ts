@@ -183,6 +183,8 @@ const locale = {
   no_account_yet: 'まだアカウントをお持ちではありませんか？',
   signup_here: 'こちらからサインアップ',
   wrong_credentials: '提供された認証情報が間違っています',
+  server_not_reachable:
+    'バックエンドサーバーに接続できません。起動するまで待ってから、もう一度お試しください。',
   lost_password: 'パスワードを忘れましたか？',
   //work-orders
   link_wo: '作業指示書をリンク',
@@ -1019,7 +1021,7 @@ const locale = {
   po_emails: '発注書メール',
   required_job_title: '役職フィールドは必須です',
   required_old_password: '現在のパスワードを入力してください。',
-  invalid_password: 'パスワードが短すぎます - 最低8文字必要です。',
+  invalid_password: 'パスワードが短すぎます - 最低12文字必要です。',
   required_new_password: 'パスワードが入力されていません。',
   passwords_must_match: 'パスワードが一致しません',
   password_change_success: 'パスワードが正常に変更されました',
@@ -1036,6 +1038,7 @@ const locale = {
   account_deleted: 'アカウントが正常に削除されました',
   account_delete_error: 'アカウントの削除中にエラーが発生しました',
   confirm_delete_account: 'アカウントを削除',
+  delete_account_email_confirmation: 'メールを確認してアカウント削除を確定してください',
   notification_settings: '通知設定',
   notification_settings_description: '通知に関する詳細を管理します',
   recent_activity: '最近のアクティビティ',
@@ -1507,6 +1510,7 @@ const locale = {
   reset: 'リセット',
   operation_success: '操作が成功しました',
   edit_reading: '読み取りを編集',
-  are_you_sure_delete_reading: 'この読み取りを削除してもよろしいですか？'
+  are_you_sure_delete_reading: 'この読み取りを削除してもよろしいですか？',
+  conflict_retry: 'リソースが別のリクエストによって変更されました。5秒後に再試行してください。'
 };
 export default locale;

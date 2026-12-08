@@ -22,6 +22,7 @@ import { useNavigation } from '@react-navigation/native';
 import Comment from '../models/comment';
 import ImageView from 'react-native-image-viewing';
 import { downloadFile } from '../utils/fileDownload';
+import { matchesSearch } from '../utils/search';
 import { useMentions } from 'react-native-controlled-mentions';
 import { TriggersConfig } from 'react-native-controlled-mentions/dist/types/types';
 
@@ -86,9 +87,7 @@ export default function CommentItem({
 
   const mentionKeyword = triggers?.mention?.keyword ?? null;
   const filteredUsers = mentionKeyword
-    ? users.filter((u) =>
-        u.name.toLowerCase().includes(mentionKeyword.toLowerCase())
-      )
+    ? users.filter((u) => matchesSearch(u.name, mentionKeyword))
     : users;
 
   const handleDelete = () => {
@@ -135,7 +134,9 @@ export default function CommentItem({
 
     while ((match = mentionRegex.exec(content)) !== null) {
       if (match.index > lastIndex) {
-        parts.push(<Text key={key++}>{content.slice(lastIndex, match.index)}</Text>);
+        parts.push(
+          <Text key={key++}>{content.slice(lastIndex, match.index)}</Text>
+        );
       }
       const [, displayName, userId] = match;
       parts.push(
@@ -202,7 +203,10 @@ export default function CommentItem({
                   navigation.navigate('UserDetails', { id: comment.user?.id })
                 }
               >
-                <Text style={{ fontWeight: 'bold' }} numberOfLines={1}>
+                <Text
+                  style={{ fontWeight: 'bold', color: 'black' }}
+                  numberOfLines={1}
+                >
                   {`${comment.user?.firstName || ''} ${
                     comment.user?.lastName || ''
                   }`}
@@ -271,7 +275,8 @@ export default function CommentItem({
                     style={{
                       borderWidth: 1,
                       borderColor: '#ccc',
-                      borderRadius: 4
+                      borderRadius: 4,
+                      color: 'black'
                     }}
                     {...textInputProps}
                   />
@@ -303,9 +308,7 @@ export default function CommentItem({
             <Text
               style={{
                 marginTop: 4,
-                color: comment.system
-                  ? theme.colors.onSurfaceVariant
-                  : undefined
+                color: comment.system ? theme.colors.onSurfaceVariant : 'black'
               }}
             >
               {renderContentWithMentions(comment.content)}

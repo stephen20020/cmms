@@ -194,6 +194,8 @@ const deJSON = {
   no_account_yet: 'Noch kein Konto? ',
   signup_here: 'Hier registrieren ',
   wrong_credentials: 'Falsche Anmeldedaten angegeben ',
+  server_not_reachable:
+    'Der Backend-Server ist nicht erreichbar. Warten Sie, bis er gestartet ist, und versuchen Sie es erneut.',
   lost_password: 'Passwort vergessen? ',
   //work-orders
   link_wo: 'Arbeitsaufträge verknüpfen ',
@@ -1077,7 +1079,7 @@ const deJSON = {
   required_job_title: 'Das Feld für die Berufsbezeichnung ist erforderlich ',
   required_old_password: 'Bitte geben Sie das aktuelle Passwort ein. ',
   invalid_password:
-    'Passwort ist zu kurz - sollte mindestens 8 Zeichen lang sein. ',
+    'Passwort ist zu kurz - sollte mindestens 12 Zeichen lang sein. ',
   required_new_password: 'Kein Passwort angegeben. ',
   passwords_must_match: 'Passwörter müssen übereinstimmen ',
   password_change_success: 'Passwort erfolgreich geändert ',
@@ -1095,6 +1097,7 @@ const deJSON = {
   account_deleted: 'Konto erfolgreich gelöscht',
   account_delete_error: 'Fehler beim Löschen des Kontos',
   confirm_delete_account: 'Konto löschen',
+  delete_account_email_confirmation: 'Bitte überprüfen Sie Ihre E-Mails, um die Kontolöschung zu bestätigen',
   notification_settings: 'Benachrichtigungseinstellungen ',
   notification_settings_description:
     'Verwalten Sie Details zu Ihren Benachrichtigungen ',
@@ -1577,6 +1580,7 @@ const deJSON = {
   reset: 'Zurücksetzen',
   operation_success: 'Der Vorgang war erfolgreich',
   edit_reading: 'Zählerstand bearbeiten',
-  are_you_sure_delete_reading: 'Sind Sie sicher, dass Sie diesen Zählerstand löschen möchten?'
+  are_you_sure_delete_reading: 'Sind Sie sicher, dass Sie diesen Zählerstand löschen möchten?',
+  conflict_retry: 'Die Ressource wurde von einer anderen Anfrage geändert. Bitte versuchen Sie es in 5 Sekunden erneut.'
 };
 export default deJSON;

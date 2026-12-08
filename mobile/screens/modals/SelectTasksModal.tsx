@@ -90,7 +90,9 @@ export default function SelectTasksModal({
       })),
       user,
       asset,
-      meter: meter?.id
+      // Only meter tasks carry a meter, even if one was picked
+      // before switching to another type.
+      meter: type === 'METER' ? meter : undefined
     });
   }, [label, type, options, user, asset, meter, showSnackBar, t]);
 

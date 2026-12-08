@@ -8,7 +8,11 @@ import {
   useState
 } from 'react';
 import { OwnUser, UserResponseDTO } from '../models/user';
-import api, { authHeader } from '../utils/api';
+import api, {
+  authHeader,
+  refreshAccessToken,
+  setSessionExpiredHandler
+} from '../utils/api';
 import { verify } from '../utils/jwt';
 import { Alert, AppState, Linking, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -48,7 +52,14 @@ import { UiConfiguration } from '../models/uiConfiguration';
 import Constants from 'expo-constants';
 import moment from 'moment-timezone';
 import { getCustomFields } from '../slices/customField';
-import * as Clarity from '@microsoft/react-native-clarity';
+import * as Sentry from '@sentry/react-native';
+import {
+  initialize as initClarity,
+  setCustomUserId
+  // LogLevel
+} from '@microsoft/react-native-clarity';
+import Part from '../models/part';
+import Request from '../models/request';
 
 interface AuthState {
   isInitialized: boolean;
@@ -61,6 +72,13 @@ interface AuthState {
 }
 
 export type FieldConfigurationsType = 'workOrder' | 'request';
+
+interface AuthResponse {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: string;
+  expiresAt: string;
+}
 
 interface AuthContextValue extends AuthState {
   method: 'JWT';
@@ -260,12 +278,20 @@ const initialAuthState: AuthState = {
   reviewEligible: false
 };
 
-const setSession = (accessToken: string | null): void => {
+const setSession = (
+  accessToken: string | null,
+  refreshToken: string | null
+): void => {
   if (accessToken) {
     AsyncStorage.setItem('accessToken', accessToken);
   } else {
     AsyncStorage.removeItem('accessToken');
     AsyncStorage.removeItem('companyId');
+  }
+  if (refreshToken) {
+    AsyncStorage.setItem('refreshToken', refreshToken);
+  } else {
+    AsyncStorage.removeItem('refreshToken');
   }
 };
 
@@ -567,7 +593,7 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
             { token: await AsyncStorage.getItem('accessToken') },
             function (frame) {
               const subscription = client.subscribe(
-                `/notifications/${state.user.id}`,
+                `/user/${state.user.email}/notifications`,
                 function (message) {
                   const notification: Notification = JSON.parse(message.body);
                   globalDispatch(newReceivedNotification(notification));
@@ -687,14 +713,26 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     companySettings: CompanySettings
   ) => {
     switchLanguage({
-      lng: companySettings.generalPreferences.language.toLowerCase()
+      lng:
+        user.language?.toLowerCase() ||
+        companySettings.generalPreferences.language.toLowerCase()
     });
     checkPushNotificationState();
     globalDispatch(getCustomFields());
     getApiUrl().then(async (apiUrl) => {
       if (apiUrl.toLowerCase().includes('api.atlas-cmms.com')) {
-        Clarity.initialize(Constants.expoConfig.extra.CLARITY_ID);
-        Clarity.setCustomUserId(user.email);
+        const clarityId = Constants.expoConfig.extra.CLARITY_ID;
+        if (clarityId) {
+          initClarity(clarityId, {
+            // logLevel: LogLevel.Verbose
+          });
+          setCustomUserId(user.email);
+        }
+        Sentry.setUser({
+          id: user.id,
+          email: user.email,
+          username: user.firstName + ' ' + user.lastName
+        });
 
         try {
           await api.post('reviews/session', {});
@@ -713,9 +751,22 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
 
     try {
       const accessToken = await AsyncStorage.getItem('accessToken');
+      const refreshToken = await AsyncStorage.getItem('refreshToken');
 
+      let authenticated = false;
       if (accessToken && (await verify(accessToken))) {
-        setSession(accessToken);
+        authenticated = true;
+      } else if (refreshToken) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed) {
+          authenticated = true;
+        }
+      }
+
+      if (authenticated) {
+        const newAccessToken = await AsyncStorage.getItem('accessToken');
+        const newRefreshToken = await AsyncStorage.getItem('refreshToken');
+        setSession(newAccessToken, newRefreshToken);
         const user = await updateUserInfos();
         const company = await api.get<Company>(`companies/${user.companyId}`);
         await setupUser(user, company.companySettings);
@@ -753,15 +804,15 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     }
   };
   const switchAccount = async (id: number): Promise<void> => {
-    const response = await api.get<{ accessToken: string }>(
+    const response = await api.get<AuthResponse>(
       `auth/switch-account?id=${id}`
     );
-    const { accessToken } = response;
-    return loginInternal(accessToken);
+    const { accessToken, refreshToken } = response;
+    return loginInternal(accessToken, refreshToken);
   };
-  const loginInternal = async (accessToken: string) => {
+  const loginInternal = async (accessToken: string, refreshToken: string) => {
     globalDispatch(revertAll());
-    setSession(accessToken);
+    setSession(accessToken, refreshToken);
     const user = await updateUserInfos();
     const company = await api.get<Company>(`companies/${user.companyId}`);
     await setupUser(user, company.companySettings);
@@ -779,7 +830,7 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     password: string,
     ldap?: boolean
   ): Promise<void> => {
-    const response = await api.post<{ accessToken: string }>(
+    const response = await api.post<AuthResponse>(
       `auth/signin${ldap ? '-ldap' : ''}`,
       ldap
         ? {
@@ -793,13 +844,30 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
           },
       { headers: await authHeader(true) }
     );
-    const { accessToken } = response;
-    return loginInternal(accessToken);
+    const { accessToken, refreshToken } = response;
+    return loginInternal(accessToken, refreshToken);
   };
 
   const logout = async (): Promise<void> => {
-    setSession(null);
-    dispatch({ type: 'LOGOUT' });
+    try {
+      // Send the refresh token so the server closes only this device's
+      // session; other devices of the same user stay signed in.
+      await api.post(
+        'auth/logout',
+        { refreshToken: await AsyncStorage.getItem('refreshToken') },
+        undefined,
+        true
+      );
+    } catch {
+      // Server-side logout is best-effort; the local session is the source
+      // of truth for the device.
+    } finally {
+      // Always clear the local session, even when the server is unreachable
+      // (offline / dead zone) — otherwise the user is stuck logged in.
+      setSession(null, null);
+      Sentry.setUser(null);
+      dispatch({ type: 'LOGOUT' });
+    }
   };
 
   const deleteAccount = async (): Promise<void> => {
@@ -807,11 +875,15 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
       return;
     }
 
-    await api.deletes<{ success: boolean }>(`auth`);
+    await api.post<{ success: boolean }>('auth/delete-account-request', {});
   };
 
   const register = async (values): Promise<void> => {
-    const response = await api.post<{ message: string; success: boolean }>(
+    const response = await api.post<{
+      message: string;
+      success: boolean;
+      refreshToken: string;
+    }>(
       'auth/signup',
       {
         ...values,
@@ -820,11 +892,11 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
       },
       { headers: await authHeader(true) }
     );
-    const { message, success } = response;
+    const { message, success, refreshToken } = response;
     if (message.startsWith('Successful')) {
       return;
     } else {
-      setSession(message);
+      setSession(message, refreshToken);
       const user = await updateUserInfos();
       const company = await api.get<Company>(`companies/${user.companyId}`);
       await setupUser(user, company.companySettings);
@@ -916,12 +988,13 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     oldPassword: string;
     newPassword: string;
   }): Promise<boolean> => {
-    const response = await api.post<{ success: boolean }>(
-      `auth/updatepwd`,
-      values
-    );
-    const { success } = response;
-    return success;
+    const response = await api.post<{
+      accessToken: string;
+      refreshToken: string;
+    }>(`auth/updatepwd`, values);
+    const { accessToken, refreshToken } = response;
+    setSession(accessToken, refreshToken);
+    return true;
   };
   const resetPassword = async (email: string): Promise<boolean> => {
     const response = await api.get<{ success: boolean }>(
@@ -1059,10 +1132,17 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
         if (asset.primaryUser) {
           users.push(asset.primaryUser);
         }
+        if (asset.teams) {
+          asset.teams.forEach((team) => {
+            team.userIds.forEach((id) => users.push(id));
+          });
+        }
         if (asset.assignedTo) {
           users = users.concat(asset.assignedTo);
         }
-        return users.some((user1) => user1.id === user.id);
+        return users.some((user1) =>
+          typeof user1 === 'number' ? user1 === user.id : user1.id === user.id
+        );
       };
       return (
         state.user.id === entity.createdBy ||
@@ -1072,15 +1152,64 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     } else if (permissionEntity === PermissionEntity.LOCATIONS) {
       const isAssignedTo = (location: Location, user: OwnUser): boolean => {
         let users = [];
+        if (location.teams) {
+          location.teams.forEach((team) => {
+            team.userIds.forEach((id) => users.push(id));
+          });
+        }
         if (location.workers) {
           users = users.concat(location.workers);
+        }
+        return users.some((user1) =>
+          typeof user1 === 'number' ? user1 === user.id : user1.id === user.id
+        );
+      };
+      return (
+        state.user.id === entity.createdBy ||
+        state.user.role.editOtherPermissions.includes(permissionEntity) ||
+        isAssignedTo(entity as unknown as Location, state.user)
+      );
+    } else if (permissionEntity === PermissionEntity.REQUESTS) {
+      const isAssignedTo = (request: Request, user: OwnUser): boolean => {
+        let users = [];
+        if (request.primaryUser) {
+          users.push(request.primaryUser);
+        }
+        if (request.team) {
+          users = users.concat(request.team.users);
+        }
+        if (request.assignedTo) {
+          users = users.concat(request.assignedTo);
         }
         return users.some((user1) => user1.id === user.id);
       };
       return (
         state.user.id === entity.createdBy ||
         state.user.role.editOtherPermissions.includes(permissionEntity) ||
-        isAssignedTo(entity as unknown as Location, state.user)
+        isAssignedTo(entity as unknown as Request, state.user)
+      );
+    } else if (
+      permissionEntity === PermissionEntity.PARTS_AND_MULTIPARTS &&
+      'assignedTo' in entity
+    ) {
+      const isAssignedTo = (part: Part, user: OwnUser): boolean => {
+        let users = [];
+        if (part.teams) {
+          part.teams.forEach((team) => {
+            team.userIds.forEach((id) => users.push(id));
+          });
+        }
+        if (part.assignedTo) {
+          users = users.concat(part.assignedTo);
+        }
+        return users.some((user1) =>
+          typeof user1 === 'number' ? user1 === user.id : user1.id === user.id
+        );
+      };
+      return (
+        state.user.id === entity.createdBy ||
+        state.user.role.editOtherPermissions.includes(permissionEntity) ||
+        isAssignedTo(entity as unknown as Part, state.user)
       );
     }
     return (
@@ -1179,6 +1308,19 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
   useEffect(() => {
     getInfos();
   }, []);
+
+  useEffect(
+    () =>
+      // The session was revoked or expired and could not be refreshed (e.g. the
+      // user signed out on another device): clear it locally and go to login
+      // instead of leaving the user on a page where every request fails.
+      setSessionExpiredHandler(() => {
+        setSession(null, null);
+        Sentry.setUser(null);
+        dispatch({ type: 'LOGOUT' });
+      }),
+    []
+  );
 
   return (
     <AuthContext.Provider

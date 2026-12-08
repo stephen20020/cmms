@@ -80,7 +80,11 @@ import { getSingleLocation } from '../../../slices/location';
 import { getSingleAsset } from '../../../slices/asset';
 import { dayDiff } from '../../../utils/dates';
 import { FilterField, SearchCriteria } from '../../../models/owns/page';
-import { loadFilterFields, saveFilterFields } from '../../../utils/filter';
+import {
+  loadFilterFields,
+  normalizeFields,
+  saveFilterFields
+} from '../../../utils/filter';
 import WorkOrderCalendar from './Calendar';
 import WorkloadView from './WorkloadView';
 import MoreVertTwoToneIcon from '@mui/icons-material/MoreVertTwoTone';
@@ -100,7 +104,7 @@ import SplitButton from '../components/SplitButton';
 import useTableState from '../../../hooks/useTableState';
 import { assetStatuses } from '../../../models/owns/asset';
 import { ExportEntityType, useExport } from '../../../hooks/useExport';
-import { getCustomFields } from '../../../slices/customField';
+import useCustomFieldColumns from '../components/CustomDatagrid2/useCustomFieldColumns';
 import { CustomFieldEntityType } from '../../../models/owns/customField';
 import { randomInt } from '../../../utils/generators';
 import type { Paths } from 'type-fest';
@@ -122,11 +126,6 @@ const fieldMapping: Record<string, string> = {
   createdAt: 'createdAt',
   dueDate: 'dueDate'
 };
-const normalizeFields = (fields: FilterField[]) =>
-  [...fields]
-    .sort((a, b) => a.field.localeCompare(b.field))
-    .map((f) => ({ ...f, values: f.values ? [...f.values].sort() : f.values }));
-
 const FILTERS_STORAGE_KEY = 'workOrder_filters';
 const DEFAULT_FILTER_FIELDS: FilterField[] = [
   { field: 'archived', operation: 'eq', value: false },
@@ -235,6 +234,7 @@ function WorkOrders() {
   const [openUpdateModal, setOpenUpdateModal] = useState<boolean>(false);
   const [openDrawer, setOpenDrawer] = useState<boolean>(false);
   const [openFilterDrawer, setOpenFilterDrawer] = useState<boolean>(false);
+  const [calendarRefreshTrigger, setCalendarRefreshTrigger] = useState<number>(0);
   const { setTitle } = useContext(TitleContext);
   const { workOrderId } = useParams();
   const { showSnackBar } = useContext(CustomSnackBarContext);
@@ -298,7 +298,9 @@ function WorkOrders() {
   const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
   const openMenu = Boolean(anchorEl);
   const navigate = useNavigate();
-  const { customFields } = useSelector((state) => state.customFields);
+  const { customFields, customFieldColumns } = useCustomFieldColumns<WorkOrder>(
+    CustomFieldEntityType.WORK_ORDER
+  );
   const handleOpenMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
     setAnchorEl(event.currentTarget);
   };
@@ -350,13 +352,17 @@ function WorkOrders() {
     } else {
       setOpenDrawerFromUrl(false);
       setOpenDrawerForSingleWO(true);
-      dispatch(getSingleWorkOrder(id));
+      dispatch(getSingleWorkOrder(id)).catch(onSingleWorkOrderError);
     }
   };
   const handleCloseDetails = () => {
     window.history.replaceState(null, 'WorkOrder', `/app/work-orders`);
     setOpenDrawer(false);
     setOpenDrawerForSingleWO(false);
+  };
+  const onSingleWorkOrderError = () => {
+    showSnackBar(t('wo_not_found_or_no_access'), 'error');
+    handleCloseDetails();
   };
   const handleCloseFilterDrawer = () => setOpenFilterDrawer(false);
   useEffect(() => {
@@ -378,7 +384,9 @@ function WorkOrders() {
   useEffect(() => {
     if (workOrderId && isNumeric(workOrderId)) {
       setOpenDrawerForSingleWO(true);
-      dispatch(getSingleWorkOrder(Number(workOrderId)));
+      dispatch(getSingleWorkOrder(Number(workOrderId))).catch(
+        onSingleWorkOrderError
+      );
     }
   }, [workOrderId]);
 
@@ -460,12 +468,14 @@ function WorkOrders() {
     setOpenAddModal(false);
     if (copyWorkOrderData) handleOpenDetails(newWorkOrder.id);
     setCopyWorkOrderData(null);
+    setCalendarRefreshTrigger((trigger) => trigger + 1);
     showSnackBar(t('wo_create_success'), 'success');
   };
   const onCreationFailure = (err) =>
     showSnackBar(getErrorMessage(err, t('wo_create_failure')), 'error');
   const onEditSuccess = () => {
     setOpenUpdateModal(false);
+    setCalendarRefreshTrigger((trigger) => trigger + 1);
     showSnackBar(t('changes_saved_success'), 'success');
   };
   const onEditFailure = (err) => showSnackBar(t('wo_update_failure'), 'error');
@@ -492,12 +502,6 @@ function WorkOrders() {
   useEffect(() => {
     dispatch(getWorkOrders(criteria));
   }, [criteria]);
-
-  useEffect(() => {
-    if ((openAddModal || openUpdateModal) && !customFields.length) {
-      dispatch(getCustomFields());
-    }
-  }, [openAddModal, openUpdateModal]);
 
   const columnHelper = createColumnHelper<WorkOrder>();
 
@@ -1137,7 +1141,7 @@ function WorkOrders() {
           <Box sx={{ width: '95%' }}>
             {currentTab === 'list' ? (
               <CustomDatagrid2
-                columns={columns}
+                columns={[...columns, ...customFieldColumns]}
                 data={workOrders.content}
                 loading={loadingGet}
                 pagination={pagination}
@@ -1174,6 +1178,7 @@ function WorkOrders() {
                   criteria.filterFields.find((ff) => ff.field === 'company')
                     ?.values?.[0] ?? null
                 }
+                eventsRefreshTrigger={calendarRefreshTrigger}
               />
             ) : (
               <WorkloadView

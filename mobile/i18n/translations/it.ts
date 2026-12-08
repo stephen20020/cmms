@@ -187,6 +187,8 @@ const locale = {
   no_account_yet: 'Non hai ancora un account?',
   signup_here: 'Iscriviti qui',
   wrong_credentials: 'Sono state fornite credenziali errate',
+  server_not_reachable:
+    'Il server di backend non è raggiungibile. Puoi attendere che si avvii e riprovare.',
   lost_password: 'Password dimenticata?',
   link_wo: 'Collega gli ordini di lavoro',
   link_wo_description: 'Creare relazioni tra ordini di lavoro',
@@ -329,7 +331,7 @@ const locale = {
   starts_on: 'Inizia su',
   ends_on: 'Termina il',
   frequency: 'Frequenza',
-  every_frequency_days: 'Ogni {{frequenza}} giorni',
+  every_frequency_days: 'Ogni {{frequency}} giorni',
   wo_details: "Dettagli dell'ordine di lavoro",
   confirm_delete_file: 'Sei sicuro di voler rimuovere questo file?',
   wo_schedule_success: 'Ordine di lavoro pianificato con successo',
@@ -1028,7 +1030,7 @@ const locale = {
   required_job_title: 'Il campo Titolo del lavoro è obbligatorio',
   required_old_password: 'Inserisci la password attuale.',
   invalid_password:
-    'La password è troppo corta: dovrebbe contenere almeno 8 caratteri.',
+    'La password è troppo corta: dovrebbe contenere almeno 12 caratteri.',
   required_new_password: 'Nessuna password fornita.',
   passwords_must_match: 'Le password devono essere identiche',
   password_change_success: 'Password modificata con successo',
@@ -1342,7 +1344,7 @@ const locale = {
   home: 'Casa',
   user: 'Utente',
   start_work_order: 'Avvia ordine di lavoro',
-  priority_label: '{{priorità}} priorità',
+  priority_label: '{{priority}} priorità',
   stop_work_order: 'Ferma il timer',
   required_files_on_completion:
     "I file sono richiesti al completamento dell'ordine di lavoro",
@@ -1518,6 +1520,7 @@ const locale = {
   reset: 'Reimposta',
   operation_success: "L'operazione è riuscita",
   edit_reading: 'Modifica lettura',
-  are_you_sure_delete_reading: 'Sei sicuro di voler eliminare questa lettura?'
+  are_you_sure_delete_reading: 'Sei sicuro di voler eliminare questa lettura?',
+  conflict_retry: 'La risorsa è stata modificata da un\'altra richiesta. Riprova tra 5 secondi.'
 };
 export default locale;

@@ -177,6 +177,8 @@ const trJSON = {
   no_account_yet: 'Henüz bir hesabınız yok mu?',
   signup_here: 'Buradan kaydolun',
   wrong_credentials: 'Yanlış kimlik bilgileri sağlandı',
+  server_not_reachable:
+    'Arka uç sunucusuna ulaşılamıyor. Başlamasını bekleyip tekrar deneyebilirsiniz.',
   lost_password: 'Kayıp Şifre ?',
   link_wo: 'Bağlantı İş Emirleri',
   link_wo_description: 'İş Emirleri arasında ilişkiler oluşturma',
@@ -659,6 +661,8 @@ const trJSON = {
   'noRows.meter.action': "Bir Ölçer oluşturmak için '' düğmesine basın",
   meter: 'Ölçer',
   drag_one_file: 'Benzersiz bir dosyayı buraya sürükleyin',
+  choose_image: 'Görsel seç',
+  take_photo: 'Fotoğraf çek',
   drag_many_files: 'Sürükle',
   drop_to_start: 'Yüklemeye başlamak için dosyaları bırakın',
   invalid_files_type: 'Bu dosya türlerini yükleyemezsiniz',
@@ -797,6 +801,7 @@ const trJSON = {
     'Görünüşe göre sende henüz hiç {{categoryName}} kategorisi yok.',
   acquisition_cost: 'Elde etme maliyeti',
   general_settings: 'Genel Ayarlar',
+  logout_all_devices: 'Tüm cihazlarda oturumu kapat',
   request_form_configuration: 'Talep formu yapılandırması',
   roles: 'Roller',
   checklists: 'Kontrol listeleri',
@@ -984,7 +989,7 @@ const trJSON = {
   po_emails: 'Satın Alma Siparişi E-postaları',
   required_job_title: 'İş unvanı alanı zorunludur',
   required_old_password: 'Lütfen mevcut şifreyi girin.',
-  invalid_password: 'Şifre çok kısa; minimum 8 karakter olmalıdır.',
+  invalid_password: 'Şifre çok kısa; minimum 12 karakter olmalıdır.',
   required_new_password: 'Şifre sağlanmadı.',
   passwords_must_match: 'Şifreler aynı olmalıdır',
   password_change_success: 'parola başarıyla değiştirildi',
@@ -996,6 +1001,7 @@ const trJSON = {
   personal_details_description:
     'Kişisel bilgilerinizle ilgili bilgileri yönetin',
   change_password: 'Şifre değiştir',
+  delete_account_email_confirmation: 'Hesap silmeyi onaylamak için e-postalarınızı kontrol edin',
   notification_settings: 'Bildirim Ayarları',
   notification_settings_description:
     'Bildirimlerinizle ilgili ayrıntıları yönetin',
@@ -1051,6 +1057,11 @@ const trJSON = {
   monthly_adverb: 'aylık',
   yearly_adverb: 'yıllık',
   features: 'Özellikler',
+  subscription_change_summary: 'Abonelik Değişiklik Özeti',
+  change_from_to: '{{current}} → {{next}}',
+  billing_period: 'Faturalandırma dönemi',
+  prorata_notice:
+    'Mevcut fatura döneminin kalanı için orantılı bir tutar tahsil edilecektir.',
   checkout: 'Çıkış yap',
   checkout_description: 'Aşağıdaki alanları doldurun',
   per_month: 'her ay',
@@ -1439,6 +1450,50 @@ const trJSON = {
   manufacturer: 'Üretici',
   power: 'Güç',
   import_error: 'İçe aktarma başarısız olmadı',
+  import_unsupported_file: 'CSV, TSV, XLS veya XLSX biçiminde bir dosya seçin.',
+  import_choose_one_file: 'Her seferinde yalnızca bir elektronik tablo seçin.',
+  import_unreadable_file:
+    'Bu elektronik tablo okunamadı. Dosyayı tablo uygulamanızda açıp yeni bir kopyasını kaydedin, ardından tekrar deneyin.',
+  import_no_data_rows:
+    'Bir başlık satırı ve en az bir veri satırı ekleyin. Excel dosyalarında bu satırları ilk çalışma sayfasına yerleştirin.',
+  import_worksheet: 'Çalışma sayfası: {{name}}',
+  import_type_number: 'Bir sayı girin (örneğin 12.5).',
+  import_type_integer: 'İzin verilen aralıkta bir tam sayı girin.',
+  import_type_date:
+    'Excel’de tarih biçiminde bir hücre veya içe aktarma şablonundaki tarih biçimini kullanın.',
+  import_type_choice: 'Şu değerlerden birini girin: {{choices}}.',
+  import_type_email: 'Geçerli bir e-posta adresi girin.',
+  import_type_email_list:
+    'Geçerli e-posta adreslerini virgülle ayırarak girin.',
+  import_spreadsheet_cell_error:
+    'Hücredeki formül hatasını düzeltin veya formülü bir değerle değiştirin.',
+  import_type_custom: '{{type}} türünde geçerli bir değer girin.',
+  import_required_cell: 'Bu zorunlu alan için bir değer girin.',
+  import_custom_required:
+    'Yeni kayıt oluştururken bu zorunlu alan için bir değer girin.',
+  import_review_errors_one: 'İçe aktarmadan önce bu hatayı düzeltin ({{count}}).',
+  import_review_errors_other:
+    'İçe aktarmadan önce bu hataları düzeltin ({{count}}).',
+  import_issue_cell: 'Satır {{row}}, sütun {{column}}: {{message}}',
+  import_issue_row: 'Satır {{row}}: {{message}}',
+  import_issue_page: '{{first}}–{{last}} / {{total}}',
+  import_issue_duplicate_barcode:
+    'Benzersiz bir barkod kullanın. Bu barkod {{relatedRow}}. satırda da kullanılıyor.',
+  import_issue_invalid_value: 'Değeri ve sütun eşlemesini kontrol edin.',
+  import_issue_template_value:
+    'İçe aktarma şablonunda gösterilen değerlerden birini kullanın.',
+  import_failure_connection:
+    'İçe aktarmayı başlatmak için bağlantı kurulamadı. Bir süre bekleyip tekrar deneyin.',
+  import_failure_result_unknown:
+    'İçe aktarma sonucu doğrulanamadı. Yeni bir içe aktarma başlatmadan önce kayıtlarınızı kontrol edin.',
+  import_failure_forbidden:
+    'Bu kayıtları içe aktarma izniniz yok veya oturumunuzun süresi doldu.',
+  import_failure_too_large:
+    'Bu dosya içe aktarmak için çok büyük. Tabloyu daha küçük dosyalara bölüp tekrar deneyin.',
+  import_failure_invalid_data:
+    'Sunucu içe aktarılacak verileri okuyamadı. Sütun eşlemelerini ve değerleri şablonla karşılaştırın.',
+  import_failure_failed:
+    'İçe aktarma başarısız oldu. Sorun devam ederse destek ekibiyle iletişime geçin.',
   request_upgrade: 'Plan değişikliği talep et',
   operation_success: 'Operasyon başarılı',
   CANCELLED: 'Reddedilmiş',
@@ -1843,10 +1898,20 @@ const trJSON = {
   api_key_code: 'API Anahtarı Kodu',
   copy_code: 'Kodu Kopyala',
   last_used: 'Son Kullanım',
+  expiration: 'Son Kullanma Tarihi',
+  expiration_optional: 'Son Kullanma Tarihi (isteğe bağlı)',
   never: 'Hiçbir Zaman',
   delete_api_key: 'API Anahtarını Sil',
   delete_api_key_confirm:
     'Bu API anahtarını silmek istediğinizden emin misiniz?',
+  rotate: 'Döndür',
+  rotate_api_key: 'API Anahtarını Döndür',
+  rotate_api_key_confirm:
+    'Bu, mevcut anahtarı iptal edecek ve yeni bir tane oluşturacaktır. Eski anahtar hemen çalışmaya başlayacaktır.',
+  api_key_rotated_success: 'API Anahtarı başarıyla döndürüldü',
+  active: 'Aktif',
+  expired: 'Süresi dolmuş',
+  revoked: 'İptal edilmiş',
   upgrade_api: 'API, bağlayıcılar ve webhooklara erişmek için yükseltin',
   comments: 'Yorumlar',
   add_comment_placeholder: 'Yorum ekle...',

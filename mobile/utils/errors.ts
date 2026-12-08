@@ -50,14 +50,20 @@ export const isOfflineQueuedError = (error: unknown): error is OfflineQueuedErro
   error instanceof OfflineQueuedError;
 
 export const isNetworkError = (error: unknown): boolean => {
-  if (isApiError(error)) return error.isNetworkError;
+  if (!error) return false;
+  if (isApiError(error)) return error.isNetworkError || error.status === 502;
   if (error instanceof TypeError) return true;
+  if ((error as { status?: number })?.status === 502) return true;
   const message =
-    error instanceof Error ? error.message.toLowerCase() : String(error);
+    error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   return (
     message.includes('network request failed') ||
     message.includes('failed to fetch') ||
-    message.includes('network error')
+    message.includes('networkerror') ||
+    message.includes('network error') ||
+    message.includes('load failed') ||
+    message.includes('connection refused') ||
+    message.includes('err_connection_refused')
   );
 };
 
@@ -75,13 +81,16 @@ export const getErrorMessage = (
     if (error.isNetworkError) {
       return defaultMessage ?? error.message;
     }
-    return error.body?.message ?? error.message ?? defaultMessage ?? 'error';
+    return error.body?.message || error.message || defaultMessage || 'error';
   }
 
   if (error instanceof Error) {
+    if (error.message.trim() === '' || error.message === 'null') {
+      return defaultMessage ?? 'error';
+    }
     try {
       const parsed = JSON.parse(error.message) as ApiErrorBody;
-      return parsed?.message ?? error.message ?? defaultMessage ?? 'error';
+      return parsed?.message || error.message || defaultMessage || 'error';
     } catch {
       if (isNetworkError(error)) {
         return defaultMessage ?? error.message;

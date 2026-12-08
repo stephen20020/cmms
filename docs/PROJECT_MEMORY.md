@@ -30,7 +30,8 @@ Old leftovers on the Mac, safe to ignore: `~/atlas-restructure-backup-20260810-0
 | Branch | Purpose |
 |---|---|
 | `main` | Mirror of upstream `main`. Never commit custom work here. |
-| `feat/mobile-ux-overhaul` | All custom work so far: 23 commits on top of upstream as of 2026-08-09. |
+| `feat/mobile-ux-overhaul` | Integration branch for all custom work. Also the fork's **default branch**, so the watcher runs. |
+| `sync/upstream-v1.9.0` | Upstream v1.9.0 merged into our work; waiting on a test, then it gets merged into the branch above. |
 
 ## What has been done (all on `feat/mobile-ux-overhaul`)
 
@@ -61,7 +62,8 @@ Consistency and accessibility
 
 ## Known gaps and next steps
 
-1. **Catch up with upstream.** Upstream is 449 commits ahead (v1.9.0, December 2026). A trial merge gives 11 conflicts, all in `mobile/`: `App.tsx`, `SingleTask.tsx`, `form/index.tsx`, `AuthContext.tsx`, `i18n/translations/en.ts`, `SettingsScreen.tsx`, `SelectChecklistsModal.tsx`, `SelectTasksModal.tsx`, `WODetailsScreen.tsx`, `slices/file.ts`, `utils/api.ts`.
+1. **Upstream v1.9.0 merge: on branch `sync/upstream-v1.9.0`, needs a simulator test before it goes into `feat/mobile-ux-overhaul`.** All 11 conflicts (mobile only) are resolved and the typecheck passes. How they were resolved: our rewrites of `SingleTask`, the form component and the task/checklist modals were kept, with upstream's fixes ported in (decimal input cleanup, `matchesSearch`, meter kept only on METER tasks, date-only fields using the company timezone). `utils/api.ts` combines upstream's token refresh, session-expiry and 409-conflict handling with our typed `ApiError`. `isNetworkError`/`getErrorMessage` now live only in `utils/errors.ts`, and `api.ts` re-exports them. Upstream added Sentry crash reporting (`@sentry/react-native`, a native module), so iOS needs `npx pod-install` and a fresh build. Upstream's comment box forced black text, which we switched to theme colors so it works in dark mode.
+   - Not yet handled: upstream's root `docker-compose.yml` added `SINGLE_INGRESS`, `TRUSTED_PROXY_IPS`, `SENTRY_*` and `CLARITY_ID`, and swapped MinIO for `pgsty/silo`. Our `docker/` stack hasn't picked those up yet.
 2. **Offline sync smoke test has never been run by hand.** Script: change a work order's status offline and check the UI updates; reconnect and check it reaches the backend; repeat for a task checkbox and a comment; kill the app mid-queue, relaunch online, check the queue drains.
 3. Require-cycle warning `workOrder <-> offlineQueue <-> slices`. Small refactor.
 4. Not yet exercised: asset downtime CRUD, paginated list edge cases, Android NFC, LDAP through nginx.
@@ -70,7 +72,9 @@ Consistency and accessibility
 
 ## Licensing note (read before deploying)
 
-A local-only, **uncommitted** edit to `api/src/main/java/com/grash/service/LicenseService.java` makes `hasEntitlement()` always return true, which unlocks the paid commercial features without a license key. It was added in the August session for "internal deployment". It is deliberately **not** committed or pushed. Don't commit it; it stays a decision for Stephen (buy a commercial license, or run without those features).
+A local-only, **uncommitted** edit to `api/src/main/java/com/grash/service/LicenseService.java` makes `hasEntitlement()` always return true, which unlocks the paid commercial features without a license key. It was added in the August session for "internal deployment".
+
+**Decision (2026-12-07): Stephen will not buy a license. We run without the paid features.** The edit is parked in a local `git stash` named "LOCAL ONLY: LicenseService entitlement bypass (do not commit)". Don't re-apply it, don't commit it, and don't build features that depend on paid entitlements.
 
 ## How to run it locally
 
@@ -84,6 +88,9 @@ Prerequisites: Docker Desktop, Node, Xcode with CocoaPods.
 3. Check types with `cd mobile && npm run typecheck`.
 
 ## Decisions made
+
+- No commercial license; run without the paid features (2026-12-07).
+- Fork settings (2026-12-07): default branch `feat/mobile-ux-overhaul`, Issues on (for the release watcher), upstream's `main-ci.yml` deploy workflow disabled on the fork.
 
 - Keep the full monorepo and keep the app in `mobile/` (chosen over a root-level or mobile-only repo, so Metro doesn't watch the backend and `api/` stays editable).
 - Self-host with Docker rather than using atlas-cmms.com.
