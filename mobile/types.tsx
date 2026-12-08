@@ -86,6 +86,7 @@ export type RootStackParamList = {
     id: number;
     meterProp?: Meter;
     onNewReading?: (readingValue: number) => void;
+    promptFirstReading?: boolean;
   };
   CustomerDetails: { id: number; customerProp?: Customer };
   VendorDetails: { id: number; vendorProp?: Vendor };

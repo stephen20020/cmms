@@ -161,6 +161,7 @@ export const addRequest =
   async (dispatch) => {
     const requestResponse = await api.post<Request>(basePath, request);
     dispatch(slice.actions.addRequest({ request: requestResponse }));
+    return requestResponse;
   };
 export const editRequest =
   (id: number, request): AppThunk =>

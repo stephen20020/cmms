@@ -43,6 +43,18 @@ import File, { IFile } from '../../models/file';
 import mime from 'mime';
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Section from '../ui/Section';
+import { IconSource } from 'react-native-paper/lib/typescript/components/Icon';
+import { spacing } from '../../theme/tokens';
+
+export interface FormSectionConfig {
+  title: string;
+  subtitle?: string;
+  fieldNames: string[];
+  icon?: IconSource;
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
+}
 
 interface OwnProps {
   fields: Array<IField>;
@@ -55,6 +67,8 @@ interface OwnProps {
   isLoading?: boolean;
   isButtonEnabled?: (values: IHash<any>, ...props: any[]) => boolean;
   navigation: any;
+  sections?: FormSectionConfig[];
+  renderAboveSubmit?: (values: IHash<any>) => React.ReactNode;
 }
 
 /**
@@ -428,8 +442,13 @@ export default function Form(props: OwnProps) {
           {/*@ts-ignore*/}
           {values &&
             Array.isArray(values) &&
-            values.map((object: { label: string; value: Task } | Task) => (
+            values.map((object: { label: string; value: Task } | Task, index: number) => {
+              const taskKey = isTask(object)
+                ? object.id
+                : object.value?.id ?? `task-${index}`;
+              return (
               <View
+                key={taskKey}
                 style={{
                   display: 'flex',
                   flexDirection: 'row',
@@ -486,11 +505,216 @@ export default function Form(props: OwnProps) {
                   iconColor={theme.colors.error}
                 />
               </View>
-            ))}
+            );
+            })}
         </TouchableOpacity>
       );
     }
   };
+
+  const renderField = (formik: FormikProps<IHash<any>>, field: IField) => {
+    if (!isNfcEnabled && field.type === 'nfc') {
+      return null;
+    }
+
+    const fieldWrapperStyle = props.sections?.length
+      ? { width: '100%' as const, paddingVertical: spacing.sm }
+      : {
+          width: '100%' as const,
+          backgroundColor: 'white',
+          paddingHorizontal: 10,
+          paddingVertical: 10
+        };
+
+    return (
+      <View key={field.name} style={fieldWrapperStyle}>
+        {field.type === 'text' ? (
+          <TextInput
+            style={{ width: '100%' }}
+            mode="outlined"
+            error={shouldShowError(formik, field.name) || field.error}
+            label={field.label}
+            placeholder={field.placeholder ?? field.label}
+            onBlur={formik.handleBlur(field.name)}
+            onChangeText={(text) => handleChange(formik, field.name, text)}
+            value={formik.values[field.name]}
+            disabled={formik.isSubmitting}
+            multiline={field.multiple}
+          />
+        ) : field.type === 'number' ? (
+          <NumberInput
+            style={{ width: '100%' }}
+            mode="outlined"
+            error={shouldShowError(formik, field.name) || field.error}
+            label={field.label}
+            defaultValue={formik.values[field.name]}
+            placeholder={field.placeholder ?? field.label}
+            onBlur={formik.handleBlur(field.name)}
+            onChangeText={(newValue) => {
+              handleChange(formik, field.name, newValue);
+            }}
+            disabled={formik.isSubmitting}
+            multiline={field.multiple}
+          />
+        ) : field.type === 'file' ? (
+          <FileUpload
+            multiple={field.multiple}
+            title={field.label}
+            type={field.fileType || 'file'}
+            description={t('upload')}
+            files={
+              (Array.isArray(formik.values[field.name])
+                ? formik.values[field.name]
+                : formik.values[field.name]
+                ? [formik.values[field.name]]
+                : []
+              ).map(
+                (file: File) =>
+                  ({
+                    uri: file.url,
+                    type: mime.getType(file.name),
+                    name: file.name
+                  } as IFile)
+              ) ?? []
+            }
+            onChange={(files) => {
+              formik.setFieldValue(field.name, files);
+            }}
+          />
+        ) : field.type === 'date' ? (
+          <CustomDateTimePicker
+            label={field.label}
+            onChange={(date) => handleChange(formik, field.name, date)}
+            value={
+              formik.values[field.name]
+                ? new Date(formik.values[field.name])
+                : null
+            }
+          />
+        ) : field.type === 'switch' ? (
+          <View
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center'
+            }}
+          >
+            <Text>{field.label}</Text>
+            <Switch
+              value={formik.values[field.name]}
+              onValueChange={(value) => {
+                handleChange(formik, field.name, value);
+              }}
+            />
+          </View>
+        ) : field.type === 'titleGroupField' ? (
+          <Text variant={'titleMedium'} style={{ color: theme.colors.primary }}>
+            {field.label}
+          </Text>
+        ) : field.type === 'dateRange' ? (
+          <View>
+            <Text style={{ fontWeight: 'bold' }}>{field.label}</Text>
+            <DateRangePicker
+              value={formik.values[field.name] ?? [null, null]}
+              onChange={(newValue) => {
+                handleChange(formik, field.name, newValue);
+              }}
+            />
+          </View>
+        ) : field.type === 'nfc' ? (
+          <View>
+            <TouchableOpacity
+              onPress={() =>
+                props.navigation.navigate('SelectNfc', {
+                  onChange: (value) => {
+                    handleChange(formik, field.name, value);
+                    props.navigation.goBack();
+                  }
+                })
+              }
+            >
+              <Text>{field.label}</Text>
+            </TouchableOpacity>
+            <Text style={{ color: theme.colors.primary }}>
+              {formik.values[field.name]}
+            </Text>
+          </View>
+        ) : field.type === 'barcode' ? (
+          <View>
+            <TouchableOpacity
+              onPress={() =>
+                props.navigation.navigate('SelectBarcode', {
+                  onChange: (value) => {
+                    handleChange(formik, field.name, value);
+                    props.navigation.goBack();
+                  }
+                })
+              }
+            >
+              <Text>{field.label}</Text>
+            </TouchableOpacity>
+            <Text style={{ color: theme.colors.primary }}>
+              {formik.values[field.name]}
+            </Text>
+          </View>
+        ) : field.type === 'audio' ? (
+          <AudioRecorder
+            title={field.label}
+            onChange={(audio) => {
+              formik.setFieldValue(field.name, audio);
+            }}
+          />
+        ) : field.type === 'signature' ? (
+          <SignaturePad
+            label={field.label}
+            value={formik.values[field.name]}
+            onChange={(signature) => {
+              formik.setFieldValue(field.name, signature);
+            }}
+          />
+        ) : (
+          renderSelect(formik, field)
+        )}
+        {shouldShowError(formik, field.name) && (
+          <HelperText type="error">
+            {t(formik.errors[field.name]?.toString())}
+          </HelperText>
+        )}
+      </View>
+    );
+  };
+
+  const renderFormBody = (formik: FormikProps<IHash<any>>) => {
+    if (props.sections?.length) {
+      const fieldByName = Object.fromEntries(
+        props.fields.map((field) => [field.name, field])
+      );
+      return props.sections.map((section) => {
+        const sectionFields = section.fieldNames
+          .map((name) => fieldByName[name])
+          .filter(Boolean);
+        if (!sectionFields.length) return null;
+
+        return (
+          <Section
+            key={section.title}
+            title={section.title}
+            subtitle={section.subtitle}
+            icon={section.icon}
+            collapsible={section.collapsible}
+            defaultCollapsed={section.defaultCollapsed}
+            style={{ marginHorizontal: spacing.sm }}
+          >
+            {sectionFields.map((field) => renderField(formik, field))}
+          </Section>
+        );
+      });
+    }
+
+    return props.fields.map((field) => renderField(formik, field));
+  };
+
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -522,184 +746,8 @@ export default function Form(props: OwnProps) {
         >
           {(formik) => (
             <View>
-              {props.fields.map((field, index) => {
-                if (!isNfcEnabled && field.type === 'nfc') {
-                  return null;
-                }
-
-                return (
-                  <View
-                    key={field.name}
-                    style={{
-                      width: '100%',
-                      backgroundColor: 'white',
-                      paddingHorizontal: 10,
-                      paddingVertical: 10
-                    }}
-                  >
-                    {field.type === 'text' ? (
-                      <TextInput
-                        style={{ width: '100%' }}
-                        mode="outlined"
-                        error={shouldShowError(formik, field.name) || field.error}
-                        label={field.label}
-                        placeholder={field.placeholder ?? field.label}
-                        onBlur={formik.handleBlur(field.name)}
-                        onChangeText={(text) =>
-                          handleChange(formik, field.name, text)
-                        }
-                        value={formik.values[field.name]}
-                        disabled={formik.isSubmitting}
-                        multiline={field.multiple}
-                      />
-                    ) : field.type === 'number' ? (
-                      <NumberInput
-                        style={{ width: '100%' }}
-                        mode="outlined"
-                        error={shouldShowError(formik, field.name) || field.error}
-                        label={field.label}
-                        defaultValue={formik.values[field.name]}
-                        placeholder={field.placeholder ?? field.label}
-                        onBlur={formik.handleBlur(field.name)}
-                        onChangeText={(newValue) => {
-                          handleChange(formik, field.name, newValue);
-                        }}
-                        disabled={formik.isSubmitting}
-                        multiline={field.multiple}
-                      />
-                    ) : field.type === 'file' ? (
-                      <FileUpload
-                        multiple={field.multiple}
-                        title={field.label}
-                        type={field.fileType || 'file'}
-                        description={t('upload')}
-                        files={
-                          (Array.isArray(formik.values[field.name])
-                            ? formik.values[field.name]
-                            : formik.values[field.name]
-                            ? [formik.values[field.name]]
-                            : []
-                          ).map(
-                            (file: File) =>
-                              ({
-                                uri: file.url,
-                                type: mime.getType(file.name),
-                                name: file.name
-                              } as IFile)
-                          ) ?? []
-                        }
-                        onChange={(files) => {
-                          formik.setFieldValue(field.name, files);
-                        }}
-                      />
-                    ) : field.type === 'date' ? (
-                      <CustomDateTimePicker
-                        label={field.label}
-                        onChange={(date) =>
-                          handleChange(formik, field.name, date)
-                        }
-                        value={
-                          formik.values[field.name]
-                            ? new Date(formik.values[field.name])
-                            : null
-                        }
-                      />
-                    ) : field.type === 'switch' ? (
-                      <View
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'row',
-                          justifyContent: 'space-between',
-                          alignItems: 'center'
-                        }}
-                      >
-                        <Text>{field.label}</Text>
-                        <Switch
-                          value={formik.values[field.name]}
-                          onValueChange={(value) => {
-                            handleChange(formik, field.name, value);
-                          }}
-                        />
-                      </View>
-                    ) : field.type === 'titleGroupField' ? (
-                      <Text
-                        variant={'titleMedium'}
-                        style={{ color: theme.colors.primary }}
-                      >
-                        {field.label}
-                      </Text>
-                    ) : field.type === 'dateRange' ? (
-                      <View>
-                        <Text style={{ fontWeight: 'bold' }}>{field.label}</Text>
-                        <DateRangePicker
-                          value={formik.values[field.name] ?? [null, null]}
-                          onChange={(newValue) => {
-                            handleChange(formik, field.name, newValue);
-                          }}
-                        />
-                      </View>
-                    ) : field.type === 'nfc' ? (
-                      <View>
-                        <TouchableOpacity
-                          onPress={() =>
-                            props.navigation.navigate('SelectNfc', {
-                              onChange: (value) => {
-                                handleChange(formik, field.name, value);
-                                props.navigation.goBack();
-                              }
-                            })
-                          }
-                        >
-                          <Text>{field.label}</Text>
-                        </TouchableOpacity>
-                        <Text style={{ color: theme.colors.primary }}>
-                          {formik.values[field.name]}
-                        </Text>
-                      </View>
-                    ) : field.type === 'barcode' ? (
-                      <View>
-                        <TouchableOpacity
-                          onPress={() =>
-                            props.navigation.navigate('SelectBarcode', {
-                              onChange: (value) => {
-                                handleChange(formik, field.name, value);
-                                props.navigation.goBack();
-                              }
-                            })
-                          }
-                        >
-                          <Text>{field.label}</Text>
-                        </TouchableOpacity>
-                        <Text style={{ color: theme.colors.primary }}>
-                          {formik.values[field.name]}
-                        </Text>
-                      </View>
-                    ) : field.type === 'audio' ? (
-                      <AudioRecorder
-                        title={field.label}
-                        onChange={(audio) => {
-                          formik.setFieldValue(field.name, audio);
-                        }}
-                      />
-                    ) : field.type === 'signature' ? (
-                      <SignaturePad
-                        label={field.label}
-                        value={formik.values[field.name]}
-                        onChange={(signature) => {
-                          formik.setFieldValue(field.name, signature);
-                        }}
-                      />
-                    ) : (
-                      renderSelect(formik, field)
-                    )}
-                    {shouldShowError(formik, field.name) && (
-                      <HelperText type="error">
-                        {t(formik.errors[field.name]?.toString())}
-                      </HelperText>
-                    )}
-                  </View>
-                );
-              })}
+              {renderFormBody(formik)}
+              {props.renderAboveSubmit?.(formik.values)}
               <Button
                 style={{ marginVertical: 20, zIndex: 10 }}
                 onPress={() => formik.handleSubmit()}

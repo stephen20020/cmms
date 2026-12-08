@@ -8,7 +8,7 @@ import { View } from '../../components/Themed';
 import { RootStackScreenProps } from '../../types';
 import { useTranslation } from 'react-i18next';
 import * as React from 'react';
-import { Fragment, useContext, useEffect, useState } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useState } from 'react';
 import { AssetMiniDTO } from '../../models/asset';
 import {
   Button,
@@ -20,7 +20,7 @@ import {
   TextInput,
   useTheme
 } from 'react-native-paper';
-import { TaskType } from '../../models/tasks';
+import { Task, TaskType } from '../../models/tasks';
 import { UserMiniDTO } from '../../models/user';
 import { randomInt } from '../../utils/generators';
 import { getTaskFromTaskBase } from '../../utils/formatters';
@@ -40,6 +40,7 @@ export default function SelectTasksModal({
   const [user, setUser] = useState<UserMiniDTO>();
   const [asset, setAsset] = useState<AssetMiniDTO>();
   const [meter, setMeter] = useState<MeterMiniDTO>();
+  const [sessionTasks, setSessionTasks] = useState<Task[]>([]);
   const { t }: { t: any } = useTranslation();
   const { showSnackBar } = useContext(CustomSnackBarContext);
 
@@ -57,52 +58,110 @@ export default function SelectTasksModal({
     setOptions(newOptions);
   };
 
+  const resetForm = useCallback(() => {
+    setLabel('');
+    setType('SUBTASK');
+    setOptions(['', '']);
+    setUser(undefined);
+    setAsset(undefined);
+    setMeter(undefined);
+  }, []);
+
+  const buildTaskFromForm = useCallback((): Task | null => {
+    if (!label?.trim()) {
+      showSnackBar(t('required_task_label'), 'error');
+      return null;
+    }
+    if (type === 'MULTIPLE' && options.some((option) => !option.trim())) {
+      showSnackBar(t('remove_blank_options'), 'error');
+      return null;
+    }
+    if (type === 'METER' && !meter) {
+      showSnackBar(t('remove_blank_meter_tasks'), 'error');
+      return null;
+    }
+    return getTaskFromTaskBase({
+      id: randomInt(),
+      label,
+      taskType: type,
+      options: options.map((option) => ({
+        id: randomInt(),
+        label: option
+      })),
+      user,
+      asset,
+      meter: meter?.id
+    });
+  }, [label, type, options, user, asset, meter, showSnackBar, t]);
+
+  const addTaskToSession = useCallback(() => {
+    const task = buildTaskFromForm();
+    if (!task) return;
+    setSessionTasks((prev) => [...prev, task]);
+    resetForm();
+  }, [buildTaskFromForm, resetForm]);
+
+  const removeSessionTask = useCallback((index: number) => {
+    setSessionTasks((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const finishAdding = useCallback(() => {
+    let tasks = [...sessionTasks];
+    if (label?.trim()) {
+      const task = buildTaskFromForm();
+      if (!task) return;
+      tasks = [...tasks, task];
+    }
+    onChange([...selected, ...tasks]);
+    navigation.pop(2);
+  }, [
+    sessionTasks,
+    label,
+    buildTaskFromForm,
+    onChange,
+    selected,
+    navigation
+  ]);
+
   useEffect(() => {
     navigation.setOptions({
       headerRight: () => (
-        <Pressable
-          onPress={() => {
-            if (!label?.trim()) {
-              showSnackBar(t('required_task_label'), 'error');
-              return;
-            }
-            if (
-              type === 'MULTIPLE' &&
-              options.some((option) => !option.trim())
-            ) {
-              showSnackBar(t('remove_blank_options'), 'error');
-              return;
-            } else if (type === 'METER' && !meter) {
-              showSnackBar(t('remove_blank_meter_tasks'), 'error');
-              return;
-            }
-            onChange([
-              ...selected,
-              getTaskFromTaskBase({
-                id: randomInt(),
-                label,
-                taskType: type,
-                options: options.map((option) => ({
-                  id: randomInt(),
-                  label: option
-                })),
-                user,
-                asset
-                //  meter
-              })
-            ]);
-            navigation.pop(2);
-          }}
-        >
-          <Text variant="titleMedium">{t('add')}</Text>
+        <Pressable onPress={finishAdding}>
+          <Text variant="titleMedium">
+            {sessionTasks.length > 0
+              ? t('done_with_count', { count: sessionTasks.length })
+              : t('done')}
+          </Text>
         </Pressable>
       )
     });
-  }, [label, type, user, asset, options, meter]);
+  }, [navigation, finishAdding, sessionTasks.length, t]);
+
   return (
     <ScrollView
       style={{ ...styles.container, backgroundColor: theme.colors.background }}
     >
+      {sessionTasks.length > 0 && (
+        <View style={styles.sessionList}>
+          <Text variant="titleSmall" style={styles.sessionListTitle}>
+            {t('tasks_pending_add', { count: sessionTasks.length })}
+          </Text>
+          {sessionTasks.map((task, index) => (
+            <View key={task.id} style={styles.sessionRow}>
+              <Text style={styles.sessionRowLabel} numberOfLines={2}>
+                {task.taskBase.label}
+              </Text>
+              <IconButton
+                icon="close-circle"
+                iconColor={theme.colors.error}
+                size={20}
+                onPress={() => removeSessionTask(index)}
+              />
+            </View>
+          ))}
+          <Divider style={styles.sessionDivider} />
+        </View>
+      )}
       <Text
         style={{
           paddingHorizontal: 15,
@@ -114,6 +173,7 @@ export default function SelectTasksModal({
       <View>
         {getTaskTypes(t).map((taskType) => (
           <TouchableOpacity
+            key={taskType.value}
             onPress={() => setType(taskType.value)}
             style={{
               display: 'flex',
@@ -160,6 +220,7 @@ export default function SelectTasksModal({
           <View style={{ paddingVertical: 10, paddingHorizontal: 15 }}>
             {options.map((option, index) => (
               <View
+                key={`option-${index}`}
                 style={{
                   display: 'flex',
                   flexDirection: 'row',
@@ -247,6 +308,11 @@ export default function SelectTasksModal({
         />
         <Divider />
       </View>
+      <View style={{ paddingHorizontal: 15, paddingBottom: 24 }}>
+        <Button mode="outlined" icon="plus" onPress={addTaskToSession}>
+          {t('add_another_task')}
+        </Button>
+      </View>
     </ScrollView>
   );
 }
@@ -254,5 +320,25 @@ export default function SelectTasksModal({
 const styles = StyleSheet.create({
   container: {
     flex: 1
+  },
+  sessionList: {
+    paddingHorizontal: 15,
+    paddingTop: 12
+  },
+  sessionListTitle: {
+    marginBottom: 4,
+    opacity: 0.8
+  },
+  sessionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  sessionRowLabel: {
+    flex: 1,
+    paddingVertical: 4
+  },
+  sessionDivider: {
+    marginTop: 8
   }
 });

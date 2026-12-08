@@ -219,7 +219,7 @@ function RootNavigator() {
         name="AddUser"
         component={InviteUserScreen}
         options={({ route }) => ({
-          title: t('invite_users'),
+          title: t('invite_user'),
           presentation: route.params?.openedFromSelector ? 'modal' : 'card'
         })}
       />

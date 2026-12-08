@@ -9,6 +9,7 @@ import { raisedSurface } from '../../theme/surface';
 
 export interface SectionProps {
   title: string;
+  subtitle?: string;
   icon?: IconSource;
   /** Shown next to the title, e.g. a completed count such as `3/8`. */
   badge?: string;
@@ -32,6 +33,7 @@ export interface SectionProps {
  */
 export default function Section({
   title,
+  subtitle,
   icon,
   badge,
   children,
@@ -84,6 +86,11 @@ export default function Section({
         </Pressable>
       ) : (
         header
+      )}
+      {!!subtitle && !collapsed && (
+        <Text variant="bodySmall" style={{ color: theme.colors.grey, marginTop: spacing.xs }}>
+          {subtitle}
+        </Text>
       )}
       {!collapsed && <View style={styles.body}>{children}</View>}
     </View>

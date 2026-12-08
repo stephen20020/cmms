@@ -57,6 +57,13 @@ import { getAdditionalCosts } from '../../slices/additionalCost';
 import { getRelations } from '../../slices/relation';
 import Relation, { relationTypes } from '../../models/relation';
 import { getTasks } from '../../slices/task';
+import SingleTask from '../../components/SingleTask';
+import useWorkOrderTaskActions from '../../hooks/useWorkOrderTaskActions';
+import {
+  getTaskCompletionStats,
+  isTaskComplete,
+  sortTasksForCompletion
+} from '../../utils/taskCompletion';
 import { CustomSnackBarContext } from '../../contexts/CustomSnackBarContext';
 import {
   changeWorkOrderStatus,
@@ -89,25 +96,6 @@ import { TriggersConfig } from 'react-native-controlled-mentions/dist/types/type
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const getRemainingTasksLength = (tasks: Task[]): number => {
-  const SECONDS_MS = 5_000;
-
-  const mappedTasks = tasks.map((task) => {
-    const createdAt = new Date(task.createdAt).getTime();
-    const updatedAt = new Date(task.updatedAt).getTime();
-
-    const updatedAfterMoreThanThreshold = updatedAt - createdAt > SECONDS_MS;
-
-    return {
-      ...task,
-      updatedAfterMoreThanThreshold
-    };
-  });
-
-  return mappedTasks.filter(
-    (task) => !task.value || !task.updatedAfterMoreThanThreshold
-  ).length;
-};
 const triggersConfig: TriggersConfig<'mention'> = {
   mention: {
     trigger: '@',
@@ -197,7 +185,8 @@ export default function WODetailsScreen({
   );
   const [openDelete, setOpenDelete] = React.useState(false);
   const [openArchive, setOpenArchive] = React.useState(false);
-  const remainingTasksLength = getRemainingTasksLength(tasks);
+  const taskStats = getTaskCompletionStats(tasks);
+  const { handleTaskChange } = useWorkOrderTaskActions(id, tasks);
   const loadingDetails =
     loadingPartQuantities[id] ||
     loadingTasks[id] ||
@@ -422,7 +411,7 @@ export default function WODetailsScreen({
       },
       {
         name: 'completeTasks',
-        condition: tasks.some((task) => !task.value),
+        condition: tasks.some((task) => !isTaskComplete(task)),
         message: 'required_tasks_on_completion'
       },
       {
@@ -472,36 +461,53 @@ export default function WODetailsScreen({
         feedback: feedback ?? null,
         signature
       })
-    ).then(() => navigation.navigate('Root'));
+    ).then(() => {
+      showSnackBar(t('wo_complete_success'), 'success');
+      navigation.goBack();
+      dispatch(getWorkOrderDetails(id));
+    });
   };
   const onStatusChange = (status: string) => {
     if (status === 'COMPLETE') {
-      if (canComplete()) {
+      if (!canComplete()) return;
+
+      if (
+        generalPreferences.askFeedBackOnWOClosed ||
+        workOrder?.requiredSignature
+      ) {
         if (
-          generalPreferences.askFeedBackOnWOClosed ||
-          workOrder?.requiredSignature
+          workOrder?.requiredSignature &&
+          !hasFeature(PlanFeature.SIGNATURE)
         ) {
-          let error: string;
-          if (workOrder?.requiredSignature) {
-            if (!hasFeature(PlanFeature.SIGNATURE)) {
-              error =
-                'Signature on Work Order completion is not available in your current subscription plan.';
-            }
-          }
-          if (error) {
-            showSnackBar(t(error), 'error');
-          } else {
-            navigation.navigate('CompleteWorkOrder', {
-              onComplete: onCompleteWO,
-              fieldsConfig: {
-                feedback: generalPreferences.askFeedBackOnWOClosed,
-                signature: workOrder?.requiredSignature
-              }
-            });
-            return;
-          }
+          showSnackBar(
+            t('signature_not_available_in_plan'),
+            'error'
+          );
+          return;
         }
-      } else return;
+
+        navigation.navigate('CompleteWorkOrder', {
+          onComplete: onCompleteWO,
+          fieldsConfig: {
+            feedback: generalPreferences.askFeedBackOnWOClosed,
+            signature: workOrder?.requiredSignature
+          }
+        });
+        return;
+      }
+
+      setLoading(true);
+      dispatch(
+        changeWorkOrderStatus(id, {
+          status: 'COMPLETE'
+        })
+      )
+        .then(() => {
+          showSnackBar(t('wo_complete_success'), 'success');
+          dispatch(getWorkOrderDetails(id));
+        })
+        .finally(() => setLoading(false));
+      return;
     }
     setLoading(true);
     dispatch(
@@ -815,7 +821,7 @@ export default function WODetailsScreen({
           >
             <ScrollView
               ref={scrollViewRef}
-              contentContainerStyle={{ paddingBottom: 100 + insets.bottom }}
+              contentContainerStyle={{ paddingBottom: 160 + insets.bottom }}
               keyboardDismissMode={
                 Platform.OS === 'ios' ? 'interactive' : 'none'
               }
@@ -858,6 +864,22 @@ export default function WODetailsScreen({
                 </TouchableOpacity>
               )}
               <View style={{ marginTop: 20 }}>
+                {(workOrder.status === 'OPEN' ||
+                  workOrder.status === 'ON_HOLD') &&
+                  hasEditPermission(
+                    PermissionEntity.WORK_ORDERS,
+                    workOrder
+                  ) && (
+                    <Button
+                      mode="contained"
+                      icon="play"
+                      style={{ marginBottom: 12 }}
+                      loading={loading}
+                      onPress={() => onStatusChange('IN_PROGRESS')}
+                    >
+                      {t('start_task')}
+                    </Button>
+                  )}
                 <TouchableOpacity
                   disabled={
                     !hasEditPermission(PermissionEntity.WORK_ORDERS, workOrder)
@@ -934,6 +956,46 @@ export default function WODetailsScreen({
                       )
                   )}
                 </Section>
+                {!!tasks.length && (
+                  <Section
+                    title={t('tasks')}
+                    icon="format-list-checks"
+                    badge={`${taskStats.completed}/${taskStats.total}`}
+                    style={styles.flushSection}
+                  >
+                    <ProgressBar
+                      style={styles.taskProgress}
+                      progress={taskStats.progress}
+                    />
+                    <Text variant="bodySmall" style={{ marginTop: spacing.xs }}>
+                      {taskStats.remaining > 0
+                        ? t('remaining_tasks', { count: taskStats.remaining })
+                        : t('wo_tasks_all_done')}
+                    </Text>
+                    {sortTasksForCompletion(tasks)
+                      .filter((task) => !isTaskComplete(task))
+                      .map((task) => (
+                        <SingleTask
+                          key={task.id}
+                          task={task}
+                          compact
+                          handleChange={handleTaskChange}
+                        />
+                      ))}
+                    <Button
+                      mode="text"
+                      style={{ alignSelf: 'flex-start' }}
+                      onPress={() =>
+                        navigation.navigate('Tasks', {
+                          workOrderId: id,
+                          tasksProps: tasks
+                        })
+                      }
+                    >
+                      {t('wo_open_full_checklist')}
+                    </Button>
+                  </Section>
+                )}
                 {(workOrder.parentRequest || workOrder.createdBy) && (
                   <Section
                     title={t('people')}
@@ -1096,46 +1158,6 @@ export default function WODetailsScreen({
                       navigation={navigation}
                     />
                   </View>
-                )}
-                {!!tasks.length && (
-                  <Section
-                    title={t('tasks')}
-                    icon="format-list-checks"
-                    badge={`${tasks.length - remainingTasksLength}/${tasks.length}`}
-                    style={styles.flushSection}
-                  >
-                    <TouchableOpacity
-                      accessibilityRole="button"
-                      accessibilityLabel={t('remaining_tasks', {
-                        count: remainingTasksLength
-                      })}
-                      style={styles.taskSummary}
-                      onPress={() =>
-                        navigation.navigate('Tasks', {
-                          workOrderId: id,
-                          tasksProps: tasks
-                        })
-                      }
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          variant="titleMedium"
-                          style={{ fontWeight: 'bold' }}
-                        >
-                          {t('remaining_tasks', {
-                            count: remainingTasksLength
-                          })}
-                        </Text>
-                        <ProgressBar
-                          style={styles.taskProgress}
-                          progress={
-                            (tasks.length - remainingTasksLength) / tasks.length
-                          }
-                        />
-                      </View>
-                      <IconButton icon="chevron-right" size={20} />
-                    </TouchableOpacity>
-                  </Section>
                 )}
                 {!generalPreferences.simplifiedWorkOrder && (
                   <View>
@@ -1349,6 +1371,30 @@ export default function WODetailsScreen({
               </View>
             </ScrollView>
           </KeyboardAvoidingView>
+          {workOrder.status !== 'COMPLETE' &&
+            hasEditPermission(PermissionEntity.WORK_ORDERS, workOrder) && (
+              <View
+                style={[
+                  styles.completeBar,
+                  { backgroundColor: theme.colors.surface }
+                ]}
+              >
+                {taskStats.remaining > 0 && (
+                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                    {t('wo_complete_tasks_remaining', {
+                      count: taskStats.remaining
+                    })}
+                  </Text>
+                )}
+                <Button
+                  mode="contained"
+                  onPress={() => onStatusChange('COMPLETE')}
+                  loading={loading}
+                >
+                  {t('complete_work_order')}
+                </Button>
+              </View>
+            )}
           {!generalPreferences.simplifiedWorkOrder &&
             hasEditPermission(PermissionEntity.WORK_ORDERS, workOrder) && (
               <FAB
@@ -1424,6 +1470,14 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     height: 6,
     borderRadius: radius.sm
+  },
+  completeBar: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.sm,
+    gap: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(0,0,0,0.08)'
   },
   fabStyle: {
     bottom: 16,

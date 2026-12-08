@@ -6,6 +6,7 @@ import PreventiveMaintenance, {
 } from '../models/preventiveMaintenance';
 import api from '../utils/api';
 import Schedule from '../models/schedule';
+import { Task } from '../models/tasks';
 import { getInitialPage, Page, SearchCriteria } from '../models/page';
 import { revertAll } from '../utils/redux';
 
@@ -161,15 +162,34 @@ export const getSinglePreventiveMaintenance =
 export const addPreventiveMaintenance =
   (preventiveMaintenance: Partial<PreventiveMaintenancePost>): AppThunk =>
   async (dispatch) => {
+    const { tasks, ...pmBody } = preventiveMaintenance as Partial<
+      PreventiveMaintenancePost & { tasks?: Task[] }
+    >;
     const preventiveMaintenanceResponse = await api.post<PreventiveMaintenance>(
       basePath,
-      preventiveMaintenance
+      pmBody
     );
     dispatch(
       slice.actions.addPreventiveMaintenance({
         preventiveMaintenance: preventiveMaintenanceResponse
       })
     );
+    const taskBases =
+      tasks?.map((task) => {
+        return {
+          ...task.taskBase,
+          options: task.taskBase.options?.map((option) => option.label) ?? []
+        };
+      }) ?? [];
+    if (taskBases.length) {
+      await api.patch<Task[]>(
+        `tasks/preventive-maintenance/${preventiveMaintenanceResponse.id}`,
+        taskBases,
+        null,
+        true
+      );
+    }
+    return preventiveMaintenanceResponse;
   };
 export const editPreventiveMaintenance =
   (id: number, preventiveMaintenance): AppThunk =>

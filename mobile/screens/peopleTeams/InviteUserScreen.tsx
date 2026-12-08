@@ -1,4 +1,4 @@
-import { RefreshControl, ScrollView, StyleSheet } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet } from 'react-native';
 
 import { View } from '../../components/Themed';
 import {
@@ -6,6 +6,7 @@ import {
   HelperText,
   List,
   RadioButton,
+  Text,
   TextInput,
   useTheme
 } from 'react-native-paper';
@@ -31,10 +32,23 @@ export default function InviteUserScreen({
   const [selectedRole, setSelectedRole] = useState<number>();
   const [hasSubmitted, setHasSubmitted] = useState<boolean>(false);
   const [isInviteSubmitting, setIsInviteSubmitting] = useState<boolean>(false);
+  const [inviteCount, setInviteCount] = useState(0);
   const { showSnackBar } = useContext(CustomSnackBarContext);
+
   useEffect(() => {
     dispatch(getRoles());
-  }, []);
+  }, [dispatch]);
+
+  useEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <Pressable onPress={() => navigation.goBack()} style={{ paddingRight: 12 }}>
+          <Text variant="titleMedium">{t('done')}</Text>
+        </Pressable>
+      )
+    });
+  }, [navigation, t]);
+
   const defaultRoles: Partial<
     Record<RoleCode, { name: string; description: string }>
   > = {
@@ -63,25 +77,38 @@ export default function InviteUserScreen({
       description: 'REQUESTER_description'
     }
   };
+
   const getOrderedRoles = (): Role[] => {
     if (roles.length) {
-      const defaultRolesOnly: Role[] = Object.keys(defaultRoles).map((code) => {
-        return roles.find((role) => role.code === code);
-      });
+      const defaultRolesOnly: Role[] = Object.keys(defaultRoles)
+        .map((code) => roles.find((role) => role.code === code))
+        .filter(Boolean) as Role[];
       const customRoles = roles.filter((role) => role.code === 'USER_CREATED');
       return [...defaultRolesOnly, ...customRoles];
-    } else return [];
+    }
+    return [];
   };
+
+  useEffect(() => {
+    const ordered = getOrderedRoles();
+    if (!selectedRole && ordered.length) {
+      const technician = ordered.find((role) => role.code === 'TECHNICIAN');
+      setSelectedRole(technician?.id ?? ordered[0].id);
+    }
+  }, [roles, selectedRole]);
+
   const onInvite = () => {
     setHasSubmitted(true);
     const invite = (emails: string[]) => {
       setIsInviteSubmitting(true);
       dispatch(inviteUsers(selectedRole, emails))
         .then(() => {
-          navigation.goBack();
+          setInviteCount((count) => count + 1);
+          setEmail('');
+          setHasSubmitted(false);
           showSnackBar(t('user_invite_success'), 'success');
         })
-        .catch((err) => showSnackBar(t('user_invite_failure'), 'error'))
+        .catch(() => showSnackBar(t('user_invite_failure'), 'error'))
         .finally(() => setIsInviteSubmitting(false));
     };
     if (selectedRole) {
@@ -90,6 +117,10 @@ export default function InviteUserScreen({
       } else showSnackBar(t('invalid_email'), 'error');
     } else showSnackBar(t('please_select_role'), 'error');
   };
+
+  const orderedRoles = getOrderedRoles();
+  const selectedRoleMeta = orderedRoles.find((role) => role.id === selectedRole);
+
   return (
     <ScrollView
       style={{ ...styles.container, backgroundColor: theme.colors.background }}
@@ -102,47 +133,62 @@ export default function InviteUserScreen({
       }
     >
       <View style={{ padding: 20 }}>
+        {inviteCount > 0 && (
+          <HelperText type="info" style={styles.inviteCount}>
+            {t('invites_sent_count', { count: inviteCount })}
+          </HelperText>
+        )}
         <TextInput
           error={hasSubmitted && !emailRegExp.test(email)}
           label={t('email')}
           onChangeText={(text) => setEmail(text)}
           value={email}
           mode="outlined"
+          autoCapitalize="none"
+          keyboardType="email-address"
         />
         {!emailRegExp.test(email) && hasSubmitted && (
           <HelperText type="error">{t('invalid_email')}</HelperText>
         )}
-        {getOrderedRoles().map((role, index) => (
-          <View>
-            <List.Item
-              title={
-                role.code === 'USER_CREATED'
-                  ? role.name
-                  : t(defaultRoles[role.code].name)
-              }
-              description={
-                role.code === 'USER_CREATED'
+        <List.Subheader>{t('select_role')}</List.Subheader>
+        {orderedRoles.map((role) => (
+          <List.Item
+            key={role.id}
+            title={
+              role.code === 'USER_CREATED'
+                ? role.name
+                : t(defaultRoles[role.code].name)
+            }
+            description={
+              selectedRole === role.id
+                ? role.code === 'USER_CREATED'
                   ? role.description
                   : t(defaultRoles[role.code].description)
-              }
-              descriptionNumberOfLines={10}
-              onPress={() => setSelectedRole(role.id)}
-              left={(props) => (
-                <RadioButton
-                  value="first"
-                  status={selectedRole === role.id ? 'checked' : 'unchecked'}
-                  onPress={() => setSelectedRole(role.id)}
-                />
-              )}
-            />
-          </View>
+                : role.code === 'USER_CREATED'
+                ? role.description
+                : t(defaultRoles[role.code].name)
+            }
+            descriptionNumberOfLines={selectedRole === role.id ? 6 : 1}
+            onPress={() => setSelectedRole(role.id)}
+            left={() => (
+              <RadioButton
+                value={String(role.id)}
+                status={selectedRole === role.id ? 'checked' : 'unchecked'}
+                onPress={() => setSelectedRole(role.id)}
+              />
+            )}
+          />
         ))}
+        {selectedRoleMeta && (
+          <HelperText type="info">{t('invite_user_hint')}</HelperText>
+        )}
         <Button
           disabled={isInviteSubmitting}
           loading={isInviteSubmitting}
           onPress={onInvite}
           style={{ marginTop: 20 }}
           mode="contained"
+          icon="email-send-outline"
         >
           {t('invite')}
         </Button>
@@ -154,5 +200,8 @@ export default function InviteUserScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1
+  },
+  inviteCount: {
+    marginBottom: 8
   }
 });

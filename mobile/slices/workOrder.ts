@@ -205,13 +205,14 @@ export const addWorkOrder =
         };
       }) ?? [];
     if (taskBases.length) {
-      const tasks = await api.patch<Task[]>(
+      await api.patch<Task[]>(
         `tasks/work-order/${workOrderResponse.id}`,
         taskBases,
         null,
         true
       );
     }
+    return workOrderResponse;
   };
 export const editWorkOrder =
   (id: number, workOrder): AppThunk =>

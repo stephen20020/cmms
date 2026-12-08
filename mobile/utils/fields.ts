@@ -195,7 +195,14 @@ export const getPreventiveMaintenanceFields = (t): IField[] => [
   },
   // A generated work order has no fixed due date, only the delay asked for
   // above, which is stored alongside the rest of the recurrence.
-  ...getWOBaseFields(t).filter((field) => field.name !== 'dueDate')
+  ...getWOBaseFields(t).filter((field) => field.name !== 'dueDate'),
+  {
+    name: 'tasks',
+    type: 'select',
+    type2: 'task',
+    label: t('tasks'),
+    placeholder: t('select_tasks')
+  }
 ];
 
 export const formatPreventiveMaintenanceValues = (values) => {
@@ -207,6 +214,14 @@ export const formatPreventiveMaintenanceValues = (values) => {
   newValues.assignedTo = formatSelectMultiple(newValues.assignedTo);
   newValues.customers = formatSelectMultiple(newValues.customers);
   newValues.category = formatSelect(newValues.category);
+  newValues.tasks =
+    newValues.tasks?.map((object) => {
+      if (isTask(object)) {
+        return object;
+      } else {
+        return object.value;
+      }
+    }) ?? [];
   return newValues;
 };
 
@@ -322,7 +337,7 @@ export const getAssetFields = (t): Array<IField> => {
       label: t('image')
     },
     {
-      name: 'assignedTo',
+      name: 'assignedToGroup',
       type: 'titleGroupField',
       label: t('assigned_to')
     },
@@ -571,8 +586,7 @@ export const getMeterFields = (t): IField[] => {
       type: 'select',
       type2: 'asset',
       label: t('asset'),
-      relatedFields: [{ field: 'location' }],
-      required: true
+      relatedFields: [{ field: 'location' }]
     },
     {
       name: 'users',

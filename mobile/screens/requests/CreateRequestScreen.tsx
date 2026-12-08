@@ -1,17 +1,16 @@
 import { RootStackScreenProps } from '../../types';
 import { View } from '../../components/Themed';
-import Form from '../../components/form';
+import Form, { FormSectionConfig } from '../../components/form';
 import * as Yup from 'yup';
 import { StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { useContext, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { CompanySettingsContext } from '../../contexts/CompanySettingsContext';
 import { getImageAndFiles } from '../../utils/overall';
 import { useDispatch, useSelector } from '../../store';
 import { CustomSnackBarContext } from '../../contexts/CustomSnackBarContext';
-import { formatPartValues, formatRequestValues } from '../../utils/fields';
+import { formatRequestValues } from '../../utils/fields';
 import { formatCustomFields } from '../../utils/formatters';
-import useAuth from '../../hooks/useAuth';
 import { addRequest } from '../../slices/request';
 import {
   IField,
@@ -20,6 +19,25 @@ import {
 } from '../../models/form';
 import { CustomFieldEntityType } from '../../models/customField';
 import useUnsavedChanges from '../../hooks/useUnsavedChanges';
+import { getErrorMessage } from '../../utils/api';
+import {
+  buildFormSections,
+  orderFields
+} from '../../utils/createFormSections';
+
+const REQUEST_SECTION_FIELD_ORDER: string[][] = [
+  ['title', 'description', 'image', 'audioDescription', 'priority'],
+  ['location', 'asset'],
+  [
+    'category',
+    'primaryUser',
+    'team',
+    'dueDate',
+    'estimatedStartDate',
+    'estimatedDuration',
+    'files'
+  ]
+];
 
 export default function CreateRequestScreen({
   navigation,
@@ -29,42 +47,78 @@ export default function CreateRequestScreen({
   const { uploadFiles, getRequestFieldsAndShapes } = useContext(
     CompanySettingsContext
   );
-  const { companySettings } = useAuth();
   const { showSnackBar } = useContext(CustomSnackBarContext);
   const dispatch = useDispatch();
   const { customFields } = useSelector((state) => state.customFields);
   const [isFormDirty, setIsFormDirty] = useState(false);
   useUnsavedChanges(navigation, isFormDirty);
 
-  const onCreationSuccess = () => {
-    showSnackBar(t('request_create_success'), 'success');
-    navigation.goBack();
-  };
-  const onCreationFailure = (err) =>
-    showSnackBar(t('request_create_failure'), 'error');
-
-  const getFieldsAndShapes = (): [Array<IField>, { [key: string]: any }] => {
+  const { fields, validationShape, sections } = useMemo((): {
+    fields: IField[];
+    validationShape: { [key: string]: any };
+    sections: FormSectionConfig[];
+  } => {
     const baseShape = getRequestFieldsAndShapes()[1];
     const customShape = getCustomFieldsRequiredShape(
       customFields,
       CustomFieldEntityType.WORK_ORDER,
       t
     );
-    const customFieldsList = getCustomFieldsIFields(
-      customFields,
-      CustomFieldEntityType.WORK_ORDER
-    );
-    return [
-      [...getRequestFieldsAndShapes()[0], ...customFieldsList],
-      { ...baseShape, ...customShape }
+    const configuredFields = [
+      ...getRequestFieldsAndShapes()[0],
+      ...getCustomFieldsIFields(customFields, CustomFieldEntityType.WORK_ORDER)
     ];
-  };
+    const orderedFields = orderFields(
+      configuredFields,
+      REQUEST_SECTION_FIELD_ORDER
+    ).filter((field) => field.type !== 'titleGroupField');
+    const availableNames = new Set(orderedFields.map((field) => field.name));
+    const customFieldNames = orderedFields
+      .filter((field) => field.name.startsWith('customField_'))
+      .map((field) => field.name);
+
+    const sectionConfigs = buildFormSections(
+      [
+        {
+          title: t('request_section_report'),
+          subtitle: t('request_section_report_hint'),
+          icon: 'alert-circle-outline',
+          fieldNames: REQUEST_SECTION_FIELD_ORDER[0]
+        },
+        {
+          title: t('request_section_where'),
+          subtitle: t('request_section_where_hint'),
+          icon: 'map-marker-outline',
+          fieldNames: REQUEST_SECTION_FIELD_ORDER[1]
+        },
+        {
+          title: t('request_section_optional'),
+          subtitle: t('request_section_optional_hint'),
+          icon: 'tune-variant',
+          fieldNames: [
+            ...REQUEST_SECTION_FIELD_ORDER[2],
+            ...customFieldNames
+          ],
+          collapsible: true,
+          defaultCollapsed: true
+        }
+      ],
+      availableNames
+    );
+
+    return {
+      fields: orderedFields,
+      validationShape: { ...baseShape, ...customShape },
+      sections: sectionConfigs
+    };
+  }, [customFields, getRequestFieldsAndShapes, t]);
 
   return (
     <View style={styles.container}>
       <Form
-        fields={getFieldsAndShapes()[0]}
-        validation={Yup.object().shape(getFieldsAndShapes()[1])}
+        fields={fields}
+        sections={sections}
+        validation={Yup.object().shape(validationShape)}
         navigation={navigation}
         submitText={t('save')}
         values={{ dueDate: null }}
@@ -92,10 +146,17 @@ export default function CreateRequestScreen({
               image: imageAndFiles.image,
               files: imageAndFiles.files
             };
-            await dispatch(addRequest(formattedValues));
-            onCreationSuccess();
+            const created = await dispatch(addRequest(formattedValues));
+            showSnackBar(t('request_create_success'), 'success');
+            navigation.replace('RequestDetails', {
+              id: created.id,
+              requestProp: created
+            });
           } catch (err) {
-            onCreationFailure(err);
+            showSnackBar(
+              getErrorMessage(err, t('request_create_failure')),
+              'error'
+            );
             throw err;
           }
         }}

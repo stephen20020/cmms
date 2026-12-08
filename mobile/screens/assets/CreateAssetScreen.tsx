@@ -1,10 +1,10 @@
 import { RootStackScreenProps } from '../../types';
 import { View } from '../../components/Themed';
-import Form from '../../components/form';
+import Form, { FormSectionConfig } from '../../components/form';
 import * as Yup from 'yup';
 import { StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { useContext, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { CompanySettingsContext } from '../../contexts/CompanySettingsContext';
 import { useDispatch, useSelector } from '../../store';
 import { CustomSnackBarContext } from '../../contexts/CustomSnackBarContext';
@@ -15,13 +15,33 @@ import useAuth from '../../hooks/useAuth';
 import { addAsset, getAssetChildren } from '../../slices/asset';
 import { getImageAndFiles } from '../../utils/overall';
 import {
-  IField,
   getCustomFieldsIFields,
-  getCustomFieldsRequiredShape
+  getCustomFieldsRequiredShape,
+  IField
 } from '../../models/form';
 import { CustomFieldEntityType } from '../../models/customField';
-import { AssetMiniDTO } from '../../models/asset';
 import useUnsavedChanges from '../../hooks/useUnsavedChanges';
+import {
+  buildFormSections,
+  orderFields
+} from '../../utils/createFormSections';
+
+const ASSET_SECTION_FIELD_ORDER: string[][] = [
+  ['name', 'location', 'description', 'image', 'category', 'barCode', 'nfcId'],
+  [
+    'manufacturer',
+    'model',
+    'serialNumber',
+    'power',
+    'area',
+    'acquisitionCost',
+    'inServiceDate',
+    'warrantyExpirationDate'
+  ],
+  ['primaryUser', 'assignedTo', 'teams', 'customers', 'vendors'],
+  ['parts', 'parentAsset'],
+  ['files', 'additionalInfos']
+];
 
 export default function CreateAssetScreen({
   navigation,
@@ -39,36 +59,93 @@ export default function CreateAssetScreen({
 
   useUnsavedChanges(navigation, isFormDirty);
 
-  const onCreationSuccess = (createdAsset: AssetMiniDTO) => {
-    showSnackBar(t('asset_create_success'), 'success');
-    route.params?.onSuccess?.(createdAsset);
-    navigation.goBack();
-  };
-  const onCreationFailure = (err) =>
-    showSnackBar(getErrorMessage(err, t('asset_create_failure')), 'error');
-
-  const defaultShape = {
-    name: Yup.string().required(t('required_asset_name')),
-    ...getCustomFieldsRequiredShape(
-      customFields,
-      CustomFieldEntityType.ASSET,
-      t
-    )
-  };
-
-  const getFieldsAndShapes = (): [Array<IField>, { [key: string]: any }] => {
-    const fields = [
+  const { fields, validationShape, sections } = useMemo((): {
+    fields: IField[];
+    validationShape: { [key: string]: any };
+    sections: FormSectionConfig[];
+  } => {
+    const defaultShape = {
+      name: Yup.string().required(t('required_asset_name')),
+      ...getCustomFieldsRequiredShape(
+        customFields,
+        CustomFieldEntityType.ASSET,
+        t
+      )
+    };
+    const baseFields = [
       ...getFilteredFields(getAssetFields(t)),
       ...getCustomFieldsIFields(customFields, CustomFieldEntityType.ASSET)
     ];
-    return getWOFieldsAndShapes(fields, defaultShape);
-  };
+    const [configuredFields, fieldShape] = getWOFieldsAndShapes(
+      baseFields,
+      defaultShape
+    );
+    const orderedFields = orderFields(
+      configuredFields,
+      ASSET_SECTION_FIELD_ORDER
+    ).filter((field) => field.type !== 'titleGroupField');
+    const availableNames = new Set(orderedFields.map((field) => field.name));
+    const customFieldNames = orderedFields
+      .filter((field) => field.name.startsWith('customField_'))
+      .map((field) => field.name);
+
+    const sectionConfigs = buildFormSections(
+      [
+        {
+          title: t('asset_section_basics'),
+          subtitle: t('asset_section_basics_hint'),
+          icon: 'package-variant-closed',
+          fieldNames: ASSET_SECTION_FIELD_ORDER[0]
+        },
+        {
+          title: t('asset_section_specs'),
+          subtitle: t('asset_section_specs_hint'),
+          icon: 'information-outline',
+          fieldNames: ASSET_SECTION_FIELD_ORDER[1],
+          collapsible: true,
+          defaultCollapsed: true
+        },
+        {
+          title: t('asset_section_assignment'),
+          subtitle: t('asset_section_assignment_hint'),
+          icon: 'account-group-outline',
+          fieldNames: ASSET_SECTION_FIELD_ORDER[2],
+          collapsible: true,
+          defaultCollapsed: true
+        },
+        {
+          title: t('asset_section_structure'),
+          subtitle: t('asset_section_structure_hint'),
+          icon: 'sitemap',
+          fieldNames: ASSET_SECTION_FIELD_ORDER[3],
+          collapsible: true,
+          defaultCollapsed: true
+        },
+        {
+          title: t('asset_section_files'),
+          subtitle: t('asset_section_files_hint'),
+          icon: 'paperclip',
+          fieldNames: [...ASSET_SECTION_FIELD_ORDER[4], ...customFieldNames],
+          collapsible: true,
+          defaultCollapsed: true
+        }
+      ],
+      availableNames
+    );
+
+    return {
+      fields: orderedFields,
+      validationShape: fieldShape,
+      sections: sectionConfigs
+    };
+  }, [customFields, getFilteredFields, getWOFieldsAndShapes, t]);
 
   return (
     <View style={styles.container}>
       <Form
-        fields={getFieldsAndShapes()[0]}
-        validation={Yup.object().shape(getFieldsAndShapes()[1])}
+        fields={fields}
+        sections={sections}
+        validation={Yup.object().shape(validationShape)}
         navigation={navigation}
         submitText={t('create_asset')}
         values={{
@@ -105,16 +182,23 @@ export default function CreateAssetScreen({
               image: imageAndFiles.image,
               files: imageAndFiles.files
             };
-            try {
-              const createdAsset = await dispatch(addAsset(formattedValues));
-              await onCreationSuccess(createdAsset);
-              await dispatch(getAssetChildren(0, []));
-            } catch (err) {
-              onCreationFailure(err);
-              throw err;
+            const createdAsset = await dispatch(addAsset(formattedValues));
+            await dispatch(getAssetChildren(0, []));
+            showSnackBar(t('asset_create_success'), 'success');
+            if (route.params?.openedFromSelector) {
+              route.params?.onSuccess?.(createdAsset);
+              navigation.goBack();
+            } else {
+              navigation.replace('AssetDetails', {
+                id: createdAsset.id,
+                assetProp: createdAsset
+              });
             }
           } catch (err) {
-            onCreationFailure(err);
+            showSnackBar(
+              getErrorMessage(err, t('asset_create_failure')),
+              'error'
+            );
             throw err;
           }
         }}

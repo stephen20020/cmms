@@ -13,7 +13,7 @@ import useAuth from '../../hooks/useAuth';
 import { PermissionEntity } from '../../models/role';
 import { getMoreWorkOrders, getWorkOrders } from '../../slices/workOrder';
 import { FilterField, SearchCriteria } from '../../models/page';
-import { IconButton, Searchbar } from 'react-native-paper';
+import { FAB, IconButton, Searchbar } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import WorkOrder from '../../models/workOrder';
 import { onSearchQueryChange } from '../../utils/overall';
@@ -26,6 +26,8 @@ import { useAppTheme } from '../../custom-theme';
 import { spacing } from '../../theme/tokens';
 import { EmptyState, ListSkeleton } from '../../components/ui';
 import WorkOrderCard from './components/WorkOrderCard';
+import { useNetInfo } from '@react-native-community/netinfo';
+import { CustomSnackBarContext } from '../../contexts/CustomSnackBarContext';
 
 export default function WorkOrdersScreen({
   navigation,
@@ -39,7 +41,9 @@ export default function WorkOrdersScreen({
   const dispatch = useDispatch();
   const [searchQuery, setSearchQuery] = useState('');
   const fromHomeInit = useRef<boolean>(false);
-  const { user, hasViewOtherPermission } = useAuth();
+  const { user, hasViewOtherPermission, hasCreatePermission } = useAuth();
+  const netInfo = useNetInfo();
+  const { showSnackBar } = useContext(CustomSnackBarContext);
   // Distinguishes a user-initiated pull from a load triggered by a filter
   // change, so the refresh spinner only appears when it was asked for.
   const [refreshing, setRefreshing] = useState(false);
@@ -287,6 +291,21 @@ export default function WorkOrdersScreen({
           }
         />
       )}
+      {hasCreatePermission(PermissionEntity.WORK_ORDERS) && (
+        <FAB
+          icon="plus"
+          style={[styles.fab, { backgroundColor: theme.colors.primary }]}
+          color={theme.colors.white}
+          accessibilityLabel={t('create_work_order_fab')}
+          onPress={() => {
+            if (!netInfo.isInternetReachable) {
+              showSnackBar(t('no_internet_connection'), 'error');
+              return;
+            }
+            navigation.navigate('AddWorkOrder');
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -312,5 +331,10 @@ const styles = StyleSheet.create({
   },
   footerLoader: {
     marginVertical: spacing.lg
+  },
+  fab: {
+    position: 'absolute',
+    right: spacing.lg,
+    bottom: spacing.lg
   }
 });

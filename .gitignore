@@ -8,3 +8,5 @@ docker-compose-dev.yml
 logo
 *.lic
 docker-compose-minio.yml
+# stray Xcode workspace left at repo root (real one is mobile/ios)
+/ios/

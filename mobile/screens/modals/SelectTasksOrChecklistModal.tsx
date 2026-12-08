@@ -2,8 +2,9 @@ import { ScrollView, StyleSheet } from 'react-native';
 import { RootStackScreenProps } from '../../types';
 import { useTranslation } from 'react-i18next';
 import * as React from 'react';
-import { Card, IconButton, Text, useTheme } from 'react-native-paper';
+import { Divider, List, Text, useTheme } from 'react-native-paper';
 import { IconSource } from 'react-native-paper/lib/typescript/components/Icon';
+import { spacing } from '../../theme/tokens';
 
 export default function SelectTasksOrChecklistModal({
   navigation,
@@ -14,16 +15,19 @@ export default function SelectTasksOrChecklistModal({
   const { t }: { t: any } = useTranslation();
   const options: {
     label: string;
+    description: string;
     screen: 'SelectTasks' | 'SelectChecklists';
     icon: IconSource;
   }[] = [
     {
       label: t('task'),
+      description: t('wo_add_task_description'),
       screen: 'SelectTasks',
       icon: 'checkbox-outline'
     },
     {
       label: t('checklist'),
+      description: t('wo_add_checklist_description'),
       icon: 'format-list-bulleted',
       screen: 'SelectChecklists'
     }
@@ -31,30 +35,32 @@ export default function SelectTasksOrChecklistModal({
 
   return (
     <ScrollView
-      style={{ ...styles.container, backgroundColor: theme.colors.background }}
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+      contentContainerStyle={styles.content}
     >
-      {options.map((option) => (
-        <Card
-          style={{ margin: 30 }}
-          onPress={() =>
-            navigation.navigate(option.screen, {
-              onChange,
-              selected
-            })
-          }
-        >
-          <Card.Content
-            style={{ justifyContent: 'center', alignItems: 'center' }}
-          >
-            <IconButton
-              icon={option.icon}
-              iconColor={theme.colors.primary}
-              size={50}
+      <Text variant="bodyMedium" style={styles.intro}>
+        {t('wo_section_tasks_hint')}
+      </Text>
+      <List.Section>
+        {options.map((option) => (
+          <React.Fragment key={option.screen}>
+            <List.Item
+              title={option.label}
+              description={option.description}
+              descriptionNumberOfLines={2}
+              left={(props) => <List.Icon {...props} icon={option.icon} />}
+              right={(props) => <List.Icon {...props} icon="chevron-right" />}
+              onPress={() =>
+                navigation.navigate(option.screen, {
+                  onChange,
+                  selected
+                })
+              }
             />
-            <Text style={{ fontSize: 50 }}>{option.label}</Text>
-          </Card.Content>
-        </Card>
-      ))}
+            <Divider />
+          </React.Fragment>
+        ))}
+      </List.Section>
     </ScrollView>
   );
 }
@@ -62,5 +68,14 @@ export default function SelectTasksOrChecklistModal({
 const styles = StyleSheet.create({
   container: {
     flex: 1
+  },
+  content: {
+    paddingBottom: spacing.xl
+  },
+  intro: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+    opacity: 0.8
   }
 });

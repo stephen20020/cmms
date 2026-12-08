@@ -1,6 +1,6 @@
 import { RootStackScreenProps } from '../../types';
 import { View } from '../../components/Themed';
-import Form from '../../components/form';
+import Form, { FormSectionConfig } from '../../components/form';
 import * as Yup from 'yup';
 import { StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +9,7 @@ import {
   getCustomFieldsRequiredShape,
   IField
 } from '../../models/form';
-import { useContext, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { CompanySettingsContext } from '../../contexts/CompanySettingsContext';
 import { getImageAndFiles } from '../../utils/overall';
 import { useDispatch, useSelector } from '../../store';
@@ -22,6 +22,34 @@ import { useAppTheme } from '../../custom-theme';
 import { getErrorMessage } from '../../utils/api';
 import { CustomFieldEntityType } from '../../models/customField';
 import useUnsavedChanges from '../../hooks/useUnsavedChanges';
+
+const WO_SECTION_FIELD_ORDER: string[][] = [
+  ['title', 'description', 'location', 'asset', 'dueDate', 'priority'],
+  ['category', 'primaryUser', 'assignedTo', 'team', 'customers'],
+  ['tasks'],
+  [
+    'image',
+    'estimatedStartDate',
+    'estimatedDuration',
+    'files',
+    'requiredSignature',
+    'assetStatus'
+  ]
+];
+
+function orderWorkOrderFields(fields: IField[]): IField[] {
+  const byName = Object.fromEntries(fields.map((field) => [field.name, field]));
+  const orderedNames = WO_SECTION_FIELD_ORDER.flat();
+  const ordered = orderedNames
+    .map((name) => byName[name])
+    .filter(Boolean) as IField[];
+  const customFields = fields.filter((field) =>
+    field.name.startsWith('customField_')
+  );
+  const covered = new Set([...orderedNames, ...customFields.map((f) => f.name)]);
+  const remaining = fields.filter((field) => !covered.has(field.name));
+  return [...ordered, ...customFields, ...remaining];
+}
 
 export default function CreateWorkOrderScreen({
   navigation,
@@ -39,46 +67,97 @@ export default function CreateWorkOrderScreen({
 
   useUnsavedChanges(navigation, isFormDirty);
 
-  const defaultShape: { [key: string]: any } = {
-    title: Yup.string().required(t('required_wo_title')),
-    ...getCustomFieldsRequiredShape(
-      customFields,
-      CustomFieldEntityType.WORK_ORDER,
-      t
-    )
-  };
-
-  const onCreationSuccess = () => {
-    showSnackBar(t('wo_create_success'), 'success');
-    navigation.goBack();
-  };
-  const onCreationFailure = (err) =>
-    showSnackBar(getErrorMessage(err, t('wo_create_failure')), 'error');
-  const getFieldsAndShapes = (): [Array<IField>, { [key: string]: any }] => {
-    const fields = [
+  const { fields, validationShape, sections } = useMemo((): {
+    fields: IField[];
+    validationShape: { [key: string]: any };
+    sections: FormSectionConfig[];
+  } => {
+    const shape: { [key: string]: any } = {
+      title: Yup.string().required(t('required_wo_title')),
+      ...getCustomFieldsRequiredShape(
+        customFields,
+        CustomFieldEntityType.WORK_ORDER,
+        t
+      )
+    };
+    const baseFields = [
       ...getWorkOrderFields(t),
-      ...getCustomFieldsIFields(customFields, CustomFieldEntityType.WORK_ORDER)
+      ...getCustomFieldsIFields(customFields, CustomFieldEntityType.WORK_ORDER),
+      {
+        name: 'assetStatus',
+        type: 'select' as const,
+        label: t('asset_status'),
+        placeholder: t('select_asset_status'),
+        items: assetStatuses.map((assetStatus) => ({
+          label: t(assetStatus.status),
+          value: assetStatus.status,
+          color: assetStatus.color(theme)
+        }))
+      }
     ];
-    return getWOFieldsAndShapes(fields, defaultShape);
-  };
+    const [configuredFields, fieldShape] = getWOFieldsAndShapes(
+      baseFields,
+      shape
+    );
+    const orderedFields = orderWorkOrderFields(configuredFields);
+    const availableNames = new Set(orderedFields.map((field) => field.name));
+    const customFieldNames = orderedFields
+      .filter((field) => field.name.startsWith('customField_'))
+      .map((field) => field.name);
+
+    const sectionConfigs: FormSectionConfig[] = [
+      {
+        title: t('wo_section_basics'),
+        subtitle: t('wo_section_basics_hint'),
+        icon: 'clipboard-text-outline',
+        fieldNames: WO_SECTION_FIELD_ORDER[0].filter((name) =>
+          availableNames.has(name)
+        )
+      },
+      {
+        title: t('wo_section_assignment'),
+        subtitle: t('wo_section_assignment_hint'),
+        icon: 'account-group-outline',
+        fieldNames: WO_SECTION_FIELD_ORDER[1].filter((name) =>
+          availableNames.has(name)
+        ),
+        collapsible: true,
+        defaultCollapsed: false
+      },
+      {
+        title: t('wo_section_tasks'),
+        subtitle: t('wo_section_tasks_hint'),
+        icon: 'format-list-checks',
+        fieldNames: WO_SECTION_FIELD_ORDER[2].filter((name) =>
+          availableNames.has(name)
+        )
+      },
+      {
+        title: t('wo_section_advanced'),
+        subtitle: t('wo_section_advanced_hint'),
+        icon: 'tune-variant',
+        fieldNames: [
+          ...WO_SECTION_FIELD_ORDER[3].filter((name) => availableNames.has(name)),
+          ...customFieldNames
+        ],
+        collapsible: true,
+        defaultCollapsed: true
+      }
+    ].filter((section) => section.fieldNames.length > 0);
+
+    return {
+      fields: orderedFields,
+      validationShape: fieldShape,
+      sections: sectionConfigs
+    };
+  }, [customFields, getWOFieldsAndShapes, t, theme]);
+
   return (
     <View style={styles.container}>
       <Form
-        fields={[
-          ...getFieldsAndShapes()[0],
-          {
-            name: 'assetStatus',
-            type: 'select',
-            label: t('asset_status'),
-            placeholder: t('select_asset_status'),
-            items: assetStatuses.map((assetStatus) => ({
-              label: t(assetStatus.status),
-              value: assetStatus.status,
-              color: assetStatus.color(theme)
-            }))
-          }
-        ]}
-        validation={Yup.object().shape(getFieldsAndShapes()[1])}
+        fields={fields}
+        sections={sections}
+        validation={Yup.object().shape(validationShape)}
         navigation={navigation}
         submitText={t('save')}
         values={{
@@ -114,10 +193,14 @@ export default function CreateWorkOrderScreen({
               image: imageAndFiles.image,
               files: imageAndFiles.files
             };
-            await dispatch(addWorkOrder(formattedValues));
-            onCreationSuccess();
+            const created = await dispatch(addWorkOrder(formattedValues));
+            showSnackBar(t('wo_create_success'), 'success');
+            navigation.replace('WODetails', {
+              id: created.id,
+              workOrderProp: created
+            });
           } catch (err) {
-            onCreationFailure(err);
+            showSnackBar(getErrorMessage(err, t('wo_create_failure')), 'error');
             throw err;
           }
         }}

@@ -178,10 +178,13 @@ export default function MeterDetails({
   };
 
   useEffect(() => {
-    const { id, meterProp } = route.params;
+    const { id, meterProp, promptFirstReading } = route.params;
     if (!meterProp) dispatch(getMeterDetails(id));
     dispatch(getWorkOrderMeterTriggers(id));
     dispatch(getReadings(id));
+    if (promptFirstReading) {
+      setOpenModal(true);
+    }
   }, [route]);
 
   useEffect(() => {
