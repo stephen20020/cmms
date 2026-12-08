@@ -187,6 +187,11 @@ export default function WODetailsScreen({
   const [openDelete, setOpenDelete] = React.useState(false);
   const [openArchive, setOpenArchive] = React.useState(false);
   const taskStats = getTaskCompletionStats(tasks);
+  const showCompleteBar =
+    !!workOrder &&
+    workOrder.status !== 'COMPLETE' &&
+    hasEditPermission(PermissionEntity.WORK_ORDERS, workOrder);
+  const [completeBarHeight, setCompleteBarHeight] = useState<number>(0);
   const { handleTaskChange } = useWorkOrderTaskActions(id, tasks);
   const loadingDetails =
     loadingPartQuantities[id] ||
@@ -1372,9 +1377,9 @@ export default function WODetailsScreen({
               </View>
             </ScrollView>
           </KeyboardAvoidingView>
-          {workOrder.status !== 'COMPLETE' &&
-            hasEditPermission(PermissionEntity.WORK_ORDERS, workOrder) && (
+          {showCompleteBar && (
               <View
+                onLayout={(e) => setCompleteBarHeight(e.nativeEvent.layout.height)}
                 style={[
                   styles.completeBar,
                   { backgroundColor: theme.colors.surface }
@@ -1419,7 +1424,11 @@ export default function WODetailsScreen({
                     .finally(() => setControllingTime(false));
                 }}
                 visible={true}
-                style={[styles.fabStyle]}
+                // Sit above the Complete bar instead of covering its button.
+                style={[
+                  styles.fabStyle,
+                  showCompleteBar && { bottom: completeBarHeight + 16 }
+                ]}
               />
             )}
           {workOrder.image && (

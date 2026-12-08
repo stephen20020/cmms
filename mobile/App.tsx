@@ -42,10 +42,15 @@ import { isNumeric } from './utils/validators';
 import { customTheme, darkTheme, getNavigationTheme } from './custom-theme';
 import { RootLayout } from './components/RootLayout';
 import { ReviewModal } from './components/ReviewModal';
+import { configureReachability } from './utils/reachability';
+
 import ErrorBoundary from './components/ErrorBoundary';
 import ConnectivityBanner from './components/ConnectivityBanner';
 import { Subscription } from 'expo-notifications';
 import { useSelector } from './store';
+
+// Judge "online" by whether our own server answers, not by Google.
+configureReachability();
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
