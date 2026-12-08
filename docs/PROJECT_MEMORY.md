@@ -31,7 +31,7 @@ Old leftovers on the Mac, safe to ignore: `~/atlas-restructure-backup-20260810-0
 |---|---|
 | `main` | Mirror of upstream `main`. Never commit custom work here. |
 | `feat/mobile-ux-overhaul` | Integration branch for all custom work. Also the fork's **default branch**, so the watcher runs. |
-| `sync/upstream-v1.9.0` | Upstream v1.9.0 merged into our work; waiting on a test, then it gets merged into the branch above. |
+| `sync/upstream-v1.9.0` | Upstream v1.9.0 sync. Tested and merged into `feat/mobile-ux-overhaul` on 2026-12-07; safe to delete. |
 
 ## What has been done (all on `feat/mobile-ux-overhaul`)
 
@@ -62,7 +62,8 @@ Consistency and accessibility
 
 ## Known gaps and next steps
 
-1. **Upstream v1.9.0 merge: on branch `sync/upstream-v1.9.0`, needs a simulator test before it goes into `feat/mobile-ux-overhaul`.** All 11 conflicts (mobile only) are resolved and the typecheck passes. How they were resolved: our rewrites of `SingleTask`, the form component and the task/checklist modals were kept, with upstream's fixes ported in (decimal input cleanup, `matchesSearch`, meter kept only on METER tasks, date-only fields using the company timezone). `utils/api.ts` combines upstream's token refresh, session-expiry and 409-conflict handling with our typed `ApiError`. `isNetworkError`/`getErrorMessage` now live only in `utils/errors.ts`, and `api.ts` re-exports them. Upstream added Sentry crash reporting (`@sentry/react-native`, a native module), so iOS needs `npx pod-install` and a fresh build. Upstream's comment box forced black text, which we switched to theme colors so it works in dark mode.
+1. **Upstream v1.9.0: done (2026-12-07).** Merged into `feat/mobile-ux-overhaul` after a simulator test (login, create WO with task, start, tick task, complete bar). Post-merge fixes: back button no longer shows "Root"; timer button sits above the Complete bar; offline check pings our server's `/api/health-check` instead of Google (`mobile/utils/reachability.ts`). Notes: the test company time zone is UTC, so set it in Settings; the simulator crash on JS reload (jsinspector SIGABRT) is dev-only.
+   - Follow-ups: first tap after typing in Add Task gets swallowed while the keyboard closes (try `keyboardShouldPersistTaps`); check upstream's new docker env vars.
    - Not yet handled: upstream's root `docker-compose.yml` added `SINGLE_INGRESS`, `TRUSTED_PROXY_IPS`, `SENTRY_*` and `CLARITY_ID`, and swapped MinIO for `pgsty/silo`. Our `docker/` stack hasn't picked those up yet.
 2. **Offline sync smoke test has never been run by hand.** Script: change a work order's status offline and check the UI updates; reconnect and check it reaches the backend; repeat for a task checkbox and a comment; kill the app mid-queue, relaunch online, check the queue drains.
 3. Require-cycle warning `workOrder <-> offlineQueue <-> slices`. Small refactor.
