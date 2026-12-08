@@ -90,7 +90,7 @@ Prerequisites: Docker Desktop, Node, Xcode with CocoaPods.
 ## Decisions made
 
 - No commercial license; run without the paid features (2026-12-07).
-- Fork settings (2026-12-07): default branch `feat/mobile-ux-overhaul`, Issues on (for the release watcher), upstream's `main-ci.yml` deploy workflow disabled on the fork.
+- Fork settings (2026-12-07): default branch `feat/mobile-ux-overhaul`, Issues on (for the release watcher), upstream's `main-ci.yml` (deploy) and `mobile-update.yml` (Expo OTA publish) workflows disabled on the fork. Re-check after each sync for new upstream workflows.
 
 - Keep the full monorepo and keep the app in `mobile/` (chosen over a root-level or mobile-only repo, so Metro doesn't watch the backend and `api/` stays editable).
 - Self-host with Docker rather than using atlas-cmms.com.
