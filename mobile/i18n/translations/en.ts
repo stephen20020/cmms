@@ -185,6 +185,8 @@ const locale = {
   no_account_yet: 'Don’t have an account, yet?',
   signup_here: 'Sign up here',
   wrong_credentials: 'Wrong credentials provided',
+  server_not_reachable:
+    'The backend server is not reachable. You may wait for it to start and try again.',
   lost_password: 'Lost password ?',
   //work-orders
   wo_section_basics: 'Basics',
@@ -1079,7 +1081,7 @@ const locale = {
   po_emails: 'Purchase Order Emails',
   required_job_title: 'The Job title field is required',
   required_old_password: 'Please provide the current password.',
-  invalid_password: 'Password is too short - should be 8 chars minimum.',
+  invalid_password: 'Password is too short - should be 12 chars minimum.',
   required_new_password: 'No password provided.',
   passwords_must_match: 'Passwords must match',
   password_change_success: 'Password changed successfully',
@@ -1097,6 +1099,7 @@ const locale = {
   account_deleted: 'Account deleted successfully',
   account_delete_error: 'Error deleting account',
   confirm_delete_account: 'Delete account',
+  delete_account_email_confirmation: 'Please check your emails to confirm the account deletion',
   notification_settings: 'Notifications Settings',
   notification_settings_description:
     'Manage details related to your notifications',
@@ -1650,6 +1653,7 @@ const locale = {
   error_boundary_title: 'Something went wrong',
   error_boundary_description:
     'The app hit an unexpected error. Try again, or restart if it keeps happening',
-  try_again: 'Try again'
+  try_again: 'Try again',
+  conflict_retry: 'The resource was modified by another request. Please retry in 5 seconds.'
 };
 export default locale;

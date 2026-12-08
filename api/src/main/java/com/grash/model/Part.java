@@ -68,6 +68,9 @@ public class Part extends CompanyAudit {
     @Schema(description = "The current quantity of the part in stock")
     private double quantity;
 
+    @Version
+    private long version;
+
     @Schema(description = "The area or storage location where the part is kept")
     private String area;
 
@@ -174,7 +177,7 @@ public class Part extends CompanyAudit {
     private String unit;
 
     @OneToMany(mappedBy = "part", cascade = CascadeType.ALL, orphanRemoval = true)
-    @ArraySchema(schema = @Schema(implementation = CustomFieldValue.class))
+    @ArraySchema(schema = @Schema(implementation = IdDTO.class))
     private List<CustomFieldValue> customFieldValues = new ArrayList<>();
 
     @JsonIgnore

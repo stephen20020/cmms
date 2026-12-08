@@ -1,7 +1,8 @@
 # Build Stage
-FROM maven:3.9.3-eclipse-temurin-17 AS build
+FROM maven:3.9.9-eclipse-temurin-17 AS build
 WORKDIR /app
-COPY . .
+COPY pom.xml .
+COPY src ./src
 RUN mvn clean package -DskipTests
 
 # Runtime Stage
@@ -10,6 +11,9 @@ FROM eclipse-temurin:17-jre
 # Set the working directory in the container
 WORKDIR /app
 
+ARG SENTRY_RELEASE
+ENV SENTRY_RELEASE=$SENTRY_RELEASE
+
 # Copy the compiled Spring Boot application JAR file into the container at /app
 COPY --from=build /app/target/*.jar my-spring-boot-app.jar
 
@@ -17,4 +21,4 @@ COPY --from=build /app/target/*.jar my-spring-boot-app.jar
 EXPOSE 8080
 
 # Specify the command to run on container startup
-CMD ["java", "--add-opens=java.base/java.lang=ALL-UNNAMED", "-jar", "/app/my-spring-boot-app.jar"]
+CMD ["sh", "-c", "java --add-opens=java.base/java.lang=ALL-UNNAMED $JAVA_OPTS -jar /app/my-spring-boot-app.jar"]

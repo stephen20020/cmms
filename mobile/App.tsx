@@ -15,6 +15,19 @@ import 'text-encoding';
 
 import Constants from 'expo-constants';
 
+import * as Sentry from '@sentry/react-native';
+
+const sentryDsn = Constants.expoConfig?.extra?.SENTRY_DSN;
+const sentryEnvironment = Constants.expoConfig?.extra?.SENTRY_ENVIRONMENT;
+const sentryRelease = Constants.expoConfig?.extra?.SENTRY_RELEASE;
+
+Sentry.init({
+  dsn: sentryDsn,
+  environment: sentryEnvironment,
+  release: sentryRelease,
+  tracesSampleRate: 0.1
+});
+
 import { Provider as PaperProvider } from 'react-native-paper';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Linking, LogBox } from 'react-native';
@@ -29,10 +42,15 @@ import { isNumeric } from './utils/validators';
 import { customTheme, darkTheme, getNavigationTheme } from './custom-theme';
 import { RootLayout } from './components/RootLayout';
 import { ReviewModal } from './components/ReviewModal';
+import { configureReachability } from './utils/reachability';
+
 import ErrorBoundary from './components/ErrorBoundary';
 import ConnectivityBanner from './components/ConnectivityBanner';
 import { Subscription } from 'expo-notifications';
 import { useSelector } from './store';
+
+// Judge "online" by whether our own server answers, not by Google.
+configureReachability();
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -74,7 +92,7 @@ function ThemedApp({ colorScheme }: { colorScheme: 'light' | 'dark' }) {
   );
 }
 
-export default function App() {
+export default Sentry.wrap(function App() {
   const isLoadingComplete = useCachedResources();
   const colorScheme = useColorScheme();
   const [notification, setNotification] =
@@ -169,4 +187,4 @@ export default function App() {
       </SafeAreaProvider>
     );
   }
-}
+});

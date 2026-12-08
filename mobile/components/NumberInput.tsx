@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { TextInput } from 'react-native-paper';
-import { isNumeric } from '../utils/validators';
+import { isNumeric, sanitizeDecimalInput } from '../utils/validators';
 
 export default function NumberInput(props: {
   style: any;
@@ -14,17 +14,22 @@ export default function NumberInput(props: {
   disabled: boolean;
   multiline: boolean;
 }) {
-  const [numberInputValue, setNumberInputValue] = useState<number>(
-    isNumeric(props.defaultValue) ? Number(props.defaultValue) : 0
+  const [numberInputValue, setNumberInputValue] = useState<string>(
+    isNumeric(props.defaultValue) ? props.defaultValue?.toString() || '' : ''
   );
+
   return (
     <TextInput
       {...props}
-      value={numberInputValue.toString()}
+      value={numberInputValue}
+      keyboardType="decimal-pad"
       onChangeText={(newValue) => {
-        const formattedValue = Number(newValue.replace(/[^0-9]/g, ''));
-        setNumberInputValue(formattedValue);
-        props.onChangeText(formattedValue.toString());
+        // digits and a single decimal separator; "," is accepted as "."
+        const formatted = sanitizeDecimalInput(newValue);
+        setNumberInputValue(formatted);
+        props.onChangeText(
+          formatted === '' || formatted === '.' ? '0' : formatted
+        );
       }}
     />
   );

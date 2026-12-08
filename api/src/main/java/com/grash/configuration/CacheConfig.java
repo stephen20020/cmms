@@ -30,6 +30,10 @@ public class CacheConfig {
                     case "users" -> Caffeine.newBuilder()
                             .maximumSize(700)
                             .expireAfterWrite(5, TimeUnit.MINUTES);
+                    case "signedUrls" -> Caffeine.newBuilder()
+                            .maximumSize(2000)
+                            // backstop only: real expiry is enforced in code via SignedUrlEntry.isExpired()
+                            .expireAfterWrite(24, TimeUnit.HOURS);
                     default -> Caffeine.newBuilder()
                             .maximumSize(1000)
                             .expireAfterWrite(20, TimeUnit.MINUTES);

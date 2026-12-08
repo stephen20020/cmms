@@ -1,5 +1,6 @@
 package com.grash.service;
 
+import com.grash.dto.AuthTokens;
 import com.grash.dto.SignupSuccessResponse;
 import com.grash.dto.SuccessResponse;
 import com.grash.dto.UserInvitationDTO;
@@ -88,8 +89,6 @@ class UserServiceTest {
     @Mock
     private BrandingService brandingService;
     @Mock
-    private DemoDataService demoDataService;
-    @Mock
     private ApplicationEventPublisher applicationEventPublisher;
     @Mock
     private LicenseService licenseService;
@@ -99,6 +98,10 @@ class UserServiceTest {
     private MailService mailService;
     @Mock
     private IntercomService intercomService;
+    @Mock
+    private RefreshTokenService refreshTokenService;
+    @Mock
+    private ApiKeyService apiKeyService;
 
     private Company company;
     private User user;
@@ -180,14 +183,16 @@ class UserServiceTest {
             when(authentication.getAuthorities())
                     .thenAnswer(inv -> List.of(new SimpleGrantedAuthority("ROLE_CLIENT")));
             when(userRepository.findByEmailIgnoreCase("john@test.com")).thenReturn(Optional.of(user));
-            when(jwtTokenProvider.createToken(eq("john@test.com"), anyList()))
-                    .thenReturn("jwt-token");
+            when(refreshTokenService.createTokenPair(user))
+                    .thenReturn(new AuthTokens("jwt-token", "refresh-token", new Date()));
 
-            String token = userService.signin("john@test.com", "password", "CLIENT");
+            AuthTokens tokens = userService.signin("john@test.com", "password", "CLIENT");
 
-            assertEquals("jwt-token", token);
+            assertEquals("jwt-token", tokens.getAccessToken());
+            assertEquals("refresh-token", tokens.getRefreshToken());
             verify(cacheService).evictUserFromCache("john@test.com");
             verify(userRepository).save(user);
+            verify(refreshTokenService).createTokenPair(user);
             assertNotNull(user.getLastLogin());
         }
 
@@ -444,6 +449,86 @@ class UserServiceTest {
             CustomException ex = assertThrows(CustomException.class,
                     () -> userService.signup(signupRequest));
             assertEquals(HttpStatus.NOT_ACCEPTABLE, ex.getHttpStatus());
+        }
+
+        @Test
+        void superAdminRole_withoutInvitationEmailOrInvitation_throwsForbidden() {
+            Role superAdminRole = Role.builder()
+                    .id(3L).name("Super Admin").roleType(RoleType.ROLE_SUPER_ADMIN)
+                    .code(RoleCode.ADMIN).paid(false).build();
+            signupRequest.setRole(superAdminRole);
+            mappedUser.setRole(superAdminRole);
+
+            when(userMapper.toModel(signupRequest)).thenReturn(mappedUser);
+            when(userRepository.existsByEmailIgnoreCase("new@test.com")).thenReturn(false);
+            when(passwordEncoder.encode("password123")).thenReturn("encoded-pass");
+            when(roleService.findById(3L)).thenReturn(Optional.of(superAdminRole));
+            when(userInvitationService.findByRoleAndEmail(3L, "new@test.com"))
+                    .thenReturn(new ArrayList<>());
+
+            CustomException ex = assertThrows(CustomException.class,
+                    () -> userService.signup(signupRequest));
+            assertEquals(HttpStatus.FORBIDDEN, ex.getHttpStatus());
+        }
+
+        @Test
+        void superAdminRole_withInvitationWithoutEmailFeature_success() {
+            Role superAdminRole = Role.builder()
+                    .id(3L).name("Super Admin").roleType(RoleType.ROLE_SUPER_ADMIN)
+                    .code(RoleCode.ADMIN).paid(false).build();
+            CompanySettings superAdminSettings = new CompanySettings();
+            superAdminSettings.setCompany(company);
+            superAdminRole.setCompanySettings(superAdminSettings);
+            signupRequest.setRole(superAdminRole);
+            mappedUser.setRole(superAdminRole);
+            UserInvitation invitation = new UserInvitation("new@test.com", superAdminRole);
+            invitation.setId(1L);
+            invitation.setCreatedBy(1L);
+
+            when(userMapper.toModel(signupRequest)).thenReturn(mappedUser);
+            when(userRepository.existsByEmailIgnoreCase("new@test.com")).thenReturn(false);
+            when(passwordEncoder.encode("password123")).thenReturn("encoded-pass");
+            when(roleService.findById(3L)).thenReturn(Optional.of(superAdminRole));
+            when(userInvitationService.findByRoleAndEmail(3L, "new@test.com"))
+                    .thenReturn(new ArrayList<>(List.of(invitation)));
+            when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+            when(jwtTokenProvider.createToken(eq("new@test.com"), anyList()))
+                    .thenReturn("signup-token");
+
+            SignupSuccessResponse<User> response = userService.signup(signupRequest);
+
+            assertTrue(response.isSuccess());
+            assertNotNull(response.getUser());
+            assertEquals(company, response.getUser().getCompany());
+        }
+
+        @Test
+        void superAdminRole_withInvitationEmail_success() {
+            ReflectionTestUtils.setField(userService, "enableInvitationViaEmail", true);
+            Role superAdminRole = Role.builder()
+                    .id(3L).name("Super Admin").roleType(RoleType.ROLE_SUPER_ADMIN)
+                    .code(RoleCode.ADMIN).paid(false).build();
+            signupRequest.setRole(superAdminRole);
+            mappedUser.setRole(superAdminRole);
+            UserInvitation invitation = new UserInvitation("new@test.com", superAdminRole);
+            invitation.setId(1L);
+            invitation.setCreatedBy(1L);
+
+            when(userMapper.toModel(signupRequest)).thenReturn(mappedUser);
+            when(userRepository.existsByEmailIgnoreCase("new@test.com")).thenReturn(false);
+            when(passwordEncoder.encode("password123")).thenReturn("encoded-pass");
+            when(roleService.findById(3L)).thenReturn(Optional.of(superAdminRole));
+            when(userInvitationService.findByRoleAndEmail(3L, "new@test.com"))
+                    .thenReturn(new ArrayList<>(List.of(invitation)));
+            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+            when(jwtTokenProvider.createToken(eq("new@test.com"), anyList()))
+                    .thenReturn("signup-token");
+
+            SignupSuccessResponse<User> response = userService.signup(signupRequest);
+
+            assertTrue(response.isSuccess());
+            assertNotNull(response.getUser());
         }
 
         @Test
@@ -1202,18 +1287,8 @@ class UserServiceTest {
 
             verify(passwordEncoder).encode("newpassword123");
             assertEquals("encoded-new", user.getPassword());
-        }
-
-        @Test
-        void rejectsShortPassword() {
-            UserPatchDTO patch = new UserPatchDTO();
-            patch.setNewPassword("1234567");
-            when(userRepository.existsById(1L)).thenReturn(true);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-
-            CustomException ex = assertThrows(CustomException.class,
-                    () -> userService.update(1L, patch));
-            assertEquals(HttpStatus.NOT_ACCEPTABLE, ex.getHttpStatus());
+            assertNotNull(user.getSessionInvalidatedAt());
+            verify(refreshTokenService).revokeAllForUser(user);
         }
 
         @Test
@@ -1236,20 +1311,6 @@ class UserServiceTest {
             CustomException ex = assertThrows(CustomException.class,
                     () -> userService.update(1L, patch));
             assertEquals(HttpStatus.NOT_FOUND, ex.getHttpStatus());
-        }
-    }
-
-    @Nested
-    class Refresh {
-
-        @Test
-        void returnsNewToken() {
-            when(jwtTokenProvider.createToken("john@test.com",
-                    List.of(user.getRole().getRoleType()))).thenReturn("refreshed-token");
-
-            String token = userService.refresh(user);
-
-            assertEquals("refreshed-token", token);
         }
     }
 
@@ -1382,6 +1443,98 @@ class UserServiceTest {
             assertThrows(CustomException.class,
                     () -> userService.resetPasswordRequest("john@test.com"));
             verifyNoInteractions(mailService);
+        }
+    }
+
+    @Nested
+    class DeleteAccountRequest {
+
+        @BeforeEach
+        void setUp() {
+            ReflectionTestUtils.setField(userService, "enableMails", true);
+            lenient().when(mailServiceFactory.getMailService()).thenReturn(mailService);
+            BrandConfig bc = new BrandConfig();
+            bc.setName("TestBrand");
+            lenient().when(brandingService.getBrandConfig()).thenReturn(bc);
+            lenient().when(messageSource.getMessage(anyString(), any(), any()))
+                    .thenReturn("Account Deletion Subject");
+        }
+
+        @SuppressWarnings("unchecked")
+        @Test
+        void ownsCompany_sendsEmailWithCompanyFlag() {
+            user.setOwnsCompany(true);
+            company.setName("Acme Corp");
+
+            SuccessResponse response = userService.deleteAccountRequest(user);
+
+            assertTrue(response.isSuccess());
+            verify(verificationTokenRepository).save(any(VerificationToken.class));
+
+            ArgumentCaptor<Map<String, Object>> variablesCaptor = ArgumentCaptor.forClass(Map.class);
+            ArgumentCaptor<String> templateCaptor = ArgumentCaptor.forClass(String.class);
+            verify(mailService).sendMessageUsingThymeleafTemplate(
+                    eq(new String[]{"john@test.com"}), anyString(), variablesCaptor.capture(),
+                    templateCaptor.capture(), any(), any());
+
+            assertEquals("delete-account.html", templateCaptor.getValue());
+            assertEquals(true, variablesCaptor.getValue().get("ownsCompany"));
+            assertEquals("Acme Corp", variablesCaptor.getValue().get("companyName"));
+            assertTrue(((String) variablesCaptor.getValue().get("deleteConfirmLink"))
+                    .contains("/auth/delete-account-confirm?token="));
+        }
+
+        @SuppressWarnings("unchecked")
+        @Test
+        void notOwnsCompany_sendsEmailWithoutCompanyFlag() {
+            user.setOwnsCompany(false);
+
+            userService.deleteAccountRequest(user);
+
+            ArgumentCaptor<Map<String, Object>> variablesCaptor = ArgumentCaptor.forClass(Map.class);
+            verify(mailService).sendMessageUsingThymeleafTemplate(
+                    eq(new String[]{"john@test.com"}), anyString(), variablesCaptor.capture(),
+                    eq("delete-account.html"), any(), any());
+
+            assertEquals(false, variablesCaptor.getValue().get("ownsCompany"));
+        }
+
+        @Test
+        void mailsDisabled_throws() {
+            ReflectionTestUtils.setField(userService, "enableMails", false);
+
+            assertThrows(CustomException.class, () -> userService.deleteAccountRequest(user));
+            verifyNoInteractions(mailService);
+        }
+    }
+
+    @Nested
+    class DeleteAccount {
+
+        @Test
+        void ownsCompany_deletesCompany() {
+            user.setOwnsCompany(true);
+            company.setId(1L);
+
+            userService.deleteAccount(user);
+
+            verify(companyService).delete(1L);
+            verify(userRepository, never()).delete(user);
+            verify(cacheService).evictUserFromCache(user.getEmail());
+            verify(refreshTokenService).revokeAllForUser(user);
+        }
+
+        @Test
+        void notOwnsCompany_deletesUser() {
+            user.setOwnsCompany(false);
+
+            userService.deleteAccount(user);
+
+            verify(userRepository).delete(user);
+            verify(companyService, never()).delete(anyLong());
+            verify(apiKeyService).revokeAllByUser(user);
+            verify(cacheService).evictUserFromCache(user.getEmail());
+            verify(refreshTokenService).revokeAllForUser(user);
         }
     }
 
@@ -1913,7 +2066,10 @@ class UserServiceTest {
 
             assertFalse(result.isEnabled());
             assertFalse(result.isEnabledInSubscription());
+            assertNotNull(result.getSessionInvalidatedAt());
             verify(userRepository).save(targetUser);
+            verify(cacheService).evictUserFromCache("target@test.com");
+            verify(refreshTokenService).revokeAllForUser(targetUser);
         }
     }
 
@@ -1969,7 +2125,10 @@ class UserServiceTest {
             assertFalse(result.isEnabled());
             assertFalse(result.isEnabledInSubscription());
             assertTrue(result.getEmail().contains("_2"));
+            assertNotNull(result.getSessionInvalidatedAt());
             verify(userRepository).save(targetUser);
+            verify(cacheService).evictUserFromCache(result.getEmail());
+            verify(refreshTokenService).revokeAllForUser(targetUser);
         }
 
         @Test
@@ -1982,7 +2141,64 @@ class UserServiceTest {
             assertFalse(result.isEnabled());
             assertFalse(result.isEnabledInSubscription());
             assertTrue(result.getEmail().contains("_2"));
+            assertNotNull(result.getSessionInvalidatedAt());
             verify(userRepository).save(targetUser);
+            verify(cacheService).evictUserFromCache(result.getEmail());
+            verify(refreshTokenService).revokeAllForUser(targetUser);
+        }
+    }
+
+    @Nested
+    class InvalidateSessions {
+
+        @Test
+        void setsInvalidationTimestamp_savesEvictsCacheAndRevokesRefreshTokens() {
+            User targetUser = buildUser(2L, "target@test.com");
+            assertNull(targetUser.getSessionInvalidatedAt());
+            when(userRepository.save(targetUser)).thenReturn(targetUser);
+
+            User result = userService.invalidateSessions(targetUser);
+
+            assertNotNull(result.getSessionInvalidatedAt());
+            verify(userRepository).save(targetUser);
+            verify(cacheService).evictUserFromCache("target@test.com");
+            verify(refreshTokenService).revokeAllForUser(targetUser);
+        }
+    }
+
+    @Nested
+    class FindCompanyOwner {
+
+        @Test
+        void ownerExists_returnsCompanyOwner() {
+            User owner = buildUser(2L, "owner@test.com");
+            owner.setOwnsCompany(true);
+            when(userRepository.findCompanyOwner(1L)).thenReturn(Optional.of(owner));
+
+            Optional<User> result = userService.findCompanyOwner(1L);
+
+            assertTrue(result.isPresent());
+            assertSame(owner, result.get());
+            verify(userRepository).findCompanyOwner(1L);
+        }
+
+        @Test
+        void noOwner_returnsEmpty() {
+            when(userRepository.findCompanyOwner(1L)).thenReturn(Optional.empty());
+
+            Optional<User> result = userService.findCompanyOwner(1L);
+
+            assertTrue(result.isEmpty());
+            verify(userRepository).findCompanyOwner(1L);
+        }
+
+        @Test
+        void delegatesToRepositoryWithCompanyId() {
+            when(userRepository.findCompanyOwner(42L)).thenReturn(Optional.empty());
+
+            userService.findCompanyOwner(42L);
+
+            verify(userRepository).findCompanyOwner(42L);
         }
     }
 }

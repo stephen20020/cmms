@@ -86,6 +86,7 @@ import { AudioPlayer } from '../../components/AudioPlayer';
 import { Task } from '../../models/tasks';
 import { getErrorMessage } from '../../utils/api';
 import { showMutationResult } from '../../utils/offlineFeedback';
+import { matchesSearch } from '../../utils/search';
 import ImageView from 'react-native-image-viewing';
 import { getCustomFieldValuesForDetails } from '../../models/form';
 import CommentItem from '../../components/CommentItem';
@@ -186,6 +187,11 @@ export default function WODetailsScreen({
   const [openDelete, setOpenDelete] = React.useState(false);
   const [openArchive, setOpenArchive] = React.useState(false);
   const taskStats = getTaskCompletionStats(tasks);
+  const showCompleteBar =
+    !!workOrder &&
+    workOrder.status !== 'COMPLETE' &&
+    hasEditPermission(PermissionEntity.WORK_ORDERS, workOrder);
+  const [completeBarHeight, setCompleteBarHeight] = useState<number>(0);
   const { handleTaskChange } = useWorkOrderTaskActions(id, tasks);
   const loadingDetails =
     loadingPartQuantities[id] ||
@@ -588,9 +594,7 @@ export default function WODetailsScreen({
   const filteredUsers = (
     mentionKeyword
       ? usersMini.filter((user) =>
-          `${user.firstName} ${user.lastName}`
-            .toLowerCase()
-            .includes(mentionKeyword.toLowerCase())
+          matchesSearch(`${user.firstName} ${user.lastName}`, mentionKeyword)
         )
       : usersMini
   ).map((user) => ({
@@ -815,7 +819,7 @@ export default function WODetailsScreen({
           {renderConfirmDelete()}
           {renderConfirmArchive()}
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 0}
             style={styles.container}
           >
@@ -1128,6 +1132,7 @@ export default function WODetailsScreen({
                             onPress={() =>
                               navigation.navigate('SelectParts', {
                                 onChange: (selectedParts) => {
+                                  // throw new Error('nuuur');
                                   dispatch(
                                     editWOPartQuantities(
                                       id,
@@ -1319,7 +1324,8 @@ export default function WODetailsScreen({
                                   }, 100);
                                 }}
                                 placeholder={t('add_comment_placeholder')}
-                                style={{ flex: 1 }}
+                                placeholderTextColor={theme.colors.onSurfaceVariant}
+                                style={{ flex: 1, color: theme.colors.onSurface }}
                                 {...textInputProps}
                               />
                             </View>
@@ -1371,9 +1377,9 @@ export default function WODetailsScreen({
               </View>
             </ScrollView>
           </KeyboardAvoidingView>
-          {workOrder.status !== 'COMPLETE' &&
-            hasEditPermission(PermissionEntity.WORK_ORDERS, workOrder) && (
+          {showCompleteBar && (
               <View
+                onLayout={(e) => setCompleteBarHeight(e.nativeEvent.layout.height)}
                 style={[
                   styles.completeBar,
                   { backgroundColor: theme.colors.surface }
@@ -1418,7 +1424,11 @@ export default function WODetailsScreen({
                     .finally(() => setControllingTime(false));
                 }}
                 visible={true}
-                style={[styles.fabStyle]}
+                // Sit above the Complete bar instead of covering its button.
+                style={[
+                  styles.fabStyle,
+                  showCompleteBar && { bottom: completeBarHeight + 16 }
+                ]}
               />
             )}
           {workOrder.image && (

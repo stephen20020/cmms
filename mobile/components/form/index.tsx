@@ -46,6 +46,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Section from '../ui/Section';
 import { IconSource } from 'react-native-paper/lib/typescript/components/Icon';
 import { spacing } from '../../theme/tokens';
+import moment from 'moment-timezone';
+import useAuth from '../../hooks/useAuth';
 
 export interface FormSectionConfig {
   title: string;
@@ -87,6 +89,7 @@ const shouldShowError = (
 
 export default function Form(props: OwnProps) {
   const { t } = useTranslation();
+  const { companySettings } = useAuth();
   const shape: IHash<any> = {};
   const theme = useTheme();
   const headerHeight = useHeaderHeight();
@@ -584,11 +587,33 @@ export default function Form(props: OwnProps) {
         ) : field.type === 'date' ? (
           <CustomDateTimePicker
             label={field.label}
-            onChange={(date) => handleChange(formik, field.name, date)}
+            mode={field.withTime === false ? 'date' : 'datetime'}
+            error={
+              !!field.error ||
+              (!!formik.errors[field.name] && formik.submitCount > 0)
+            }
+            onChange={(date) =>
+              handleChange(
+                formik,
+                field.name,
+                field.withTime === false
+                  ? moment(date).format(moment.HTML5_FMT.DATE)
+                  : date
+              )
+            }
             value={
-              formik.values[field.name]
-                ? new Date(formik.values[field.name])
-                : null
+              !formik.values[field.name]
+                ? null
+                : field.withTime === false
+                ? moment
+                    .tz(
+                      formik.values[field.name],
+                      companySettings.generalPreferences.timeZone
+                    )
+                    .local(true)
+                    .startOf('day')
+                    .toDate()
+                : new Date(formik.values[field.name])
             }
           />
         ) : field.type === 'switch' ? (

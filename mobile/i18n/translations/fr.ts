@@ -292,6 +292,8 @@ const frJSON = {
   no_account_yet: "Vous n'avez pas encore de compte?",
   signup_here: 'Inscrivez-vous ici',
   wrong_credentials: "Informations d'identification erronées fournies",
+  server_not_reachable:
+    "Le serveur principal est inaccessible. Vous pouvez attendre qu'il démarre puis réessayer.",
   lost_password: 'Mot de passe oublié ?',
   register: "S'inscrire",
   //work-orders
@@ -1148,7 +1150,7 @@ const frJSON = {
   required_job_title: 'Le champ Intitulé du poste est obligatoire',
   required_old_password: 'Veuillez fournir le mot de passe actuel.',
   invalid_password:
-    'Le mot de passe est trop court - doit comporter au moins 8 caractères.',
+    'Le mot de passe est trop court - doit comporter au moins 12 caractères.',
   required_new_password: 'Aucun mot de passe fourni.',
   passwords_must_match: 'les mots de passe doivent correspondre',
   password_change_success: 'Le mot de passe a été changé avec succès',
@@ -1166,6 +1168,7 @@ const frJSON = {
   account_deleted: 'Compte supprimé avec succès',
   account_delete_error: 'Erreur lors de la suppression du compte',
   confirm_delete_account: 'Supprimer le compte',
+  delete_account_email_confirmation: 'Veuillez vérifier vos e-mails pour confirmer la suppression du compte',
   notification_settings: 'Paramètres de notifications',
   notification_settings_description:
     'Gérer les détails liés à vos notifications',
@@ -1653,6 +1656,7 @@ const frJSON = {
   reset: 'Réinitialiser',
   operation_success: "L'opération a réussi",
   edit_reading: 'Modifier la lecture',
-  are_you_sure_delete_reading: 'Êtes-vous sûr de vouloir supprimer cette lecture ?'
+  are_you_sure_delete_reading: 'Êtes-vous sûr de vouloir supprimer cette lecture ?',
+  conflict_retry: "La ressource a été modifiée par une autre requête. Veuillez réessayer dans 5 secondes."
 };
 export default frJSON;

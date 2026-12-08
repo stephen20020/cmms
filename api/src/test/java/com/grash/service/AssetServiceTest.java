@@ -276,9 +276,12 @@ class AssetServiceTest {
         @Test
         void withParentAndHierarchyEntitlement_savesChild() {
             Asset asset = buildAsset(1L);
-            asset.setParentAsset(buildAsset(2L));
+            Asset parent = buildAsset(2L);
+            asset.setParentAsset(parent);
+            asset.setLocation(null);
             stubAssetLimit(false, false);
             when(licenseService.hasEntitlement(LicenseEntitlement.ASSET_HIERARCHY)).thenReturn(true);
+            when(assetRepository.findById(2L)).thenReturn(Optional.of(parent));
             stubCreatePipeline(7L);
 
             Asset result = assetService.create(asset, user);
@@ -346,6 +349,63 @@ class AssetServiceTest {
             assetService.create(dto, user);
 
             verify(customFieldValueService, never()).setCustomFields(any(), any(), any(), any(), any(), any());
+        }
+
+        @Test
+        void withParentAndNullLocation_copiesLocationFromParent() {
+            Asset asset = buildAsset(1L);
+            Asset parent = buildAsset(2L);
+            Location parentLocation = new Location();
+            parentLocation.setId(10L);
+            parent.setLocation(parentLocation);
+            asset.setParentAsset(parent);
+            asset.setLocation(null);
+            stubAssetLimit(false, false);
+            when(licenseService.hasEntitlement(LicenseEntitlement.ASSET_HIERARCHY)).thenReturn(true);
+            when(assetRepository.findById(2L)).thenReturn(Optional.of(parent));
+            stubCreatePipeline(1L);
+
+            Asset result = assetService.create(asset, user);
+
+            assertSame(parentLocation, result.getLocation());
+            verify(assetRepository).findById(2L);
+        }
+
+        @Test
+        void withParentAndExistingLocation_doesNotOverwriteLocation() {
+            Asset asset = buildAsset(1L);
+            Asset parent = buildAsset(2L);
+            Location existingLocation = new Location();
+            existingLocation.setId(20L);
+            Location parentLocation = new Location();
+            parentLocation.setId(30L);
+            parent.setLocation(parentLocation);
+            asset.setParentAsset(parent);
+            asset.setLocation(existingLocation);
+            stubAssetLimit(false, false);
+            when(licenseService.hasEntitlement(LicenseEntitlement.ASSET_HIERARCHY)).thenReturn(true);
+            stubCreatePipeline(1L);
+
+            Asset result = assetService.create(asset, user);
+
+            assertSame(existingLocation, result.getLocation());
+            verify(assetRepository, never()).findById(2L);
+        }
+
+        @Test
+        void withParentNotFoundInRepository_throwsNotFound() {
+            Asset asset = buildAsset(1L);
+            Asset parent = buildAsset(2L);
+            asset.setParentAsset(parent);
+            asset.setLocation(null);
+            stubAssetLimit(false, false);
+            when(licenseService.hasEntitlement(LicenseEntitlement.ASSET_HIERARCHY)).thenReturn(true);
+            when(assetRepository.findById(2L)).thenReturn(Optional.empty());
+
+            CustomException ex = assertThrows(CustomException.class, () -> assetService.create(asset, user));
+
+            assertEquals(HttpStatus.NOT_FOUND, ex.getHttpStatus());
+            verify(assetRepository, never()).saveAndFlush(any());
         }
 
         @Test
@@ -920,7 +980,7 @@ class AssetServiceTest {
             portal.setCompany(company);
             when(requestPortalService.findByUuidByUser("uuid")).thenReturn(Optional.of(portal));
             List<Asset> assets = Collections.singletonList(buildAsset(1L));
-            when(assetRepository.findByLocation_Id(5L)).thenReturn(assets);
+            when(assetRepository.findByLocation_IdAndCompany_Id(5L, 1L)).thenReturn(assets);
 
             List<Asset> result = assetService.findMiniPublic("uuid", 5L, "1.2.3.4");
 
@@ -1561,6 +1621,20 @@ class AssetServiceTest {
 
             assertFalse(assetService.hasChildren(1L));
         }
+
+        @Test
+        void getParentIdsWithChildren_returnsDistinctParents() {
+            when(assetRepository.findParentIdsWithChildren(List.of(1L, 2L))).thenReturn(List.of(1L));
+
+            Set<Long> result = assetService.getParentIdsWithChildren(List.of(1L, 2L));
+
+            assertEquals(Set.of(1L), result);
+        }
+
+        @Test
+        void getParentIdsWithChildren_emptyInput_returnsEmpty() {
+            assertTrue(assetService.getParentIdsWithChildren(Collections.emptyList()).isEmpty());
+        }
     }
 
     @Nested
@@ -1572,12 +1646,13 @@ class AssetServiceTest {
             Asset asset = buildAsset(1L);
             when(assetRepository.findAll((Specification<Asset>) isNull(), any(Pageable.class)))
                     .thenReturn(new PageImpl<>(Collections.singletonList(asset)));
-            stubWebhookShowDto();
+            when(assetRepository.findParentIdsWithChildren(any())).thenReturn(Collections.emptyList());
+            when(assetMapper.toShowDto(any(Asset.class), anySet())).thenReturn(new AssetShowDTO());
 
             Page<AssetShowDTO> result = assetService.findBySearchCriteria(criteria);
 
             assertEquals(1, result.getContent().size());
-            verify(assetMapper).toShowDto(asset, assetService);
+            verify(assetMapper).toShowDto(eq(asset), anySet());
         }
     }
 
@@ -1678,7 +1753,8 @@ class AssetServiceTest {
             stubAssetLimit(false, true);
 
             CustomException ex = assertThrows(CustomException.class,
-                    () -> assetService.setAssetFieldsFromImportDto(buildAsset(1L), new AssetImportDTO(), company, null));
+                    () -> assetService.setAssetFieldsFromImportDto(buildAsset(1L), new AssetImportDTO(), company,
+                            null));
 
             assertEquals(HttpStatus.FORBIDDEN, ex.getHttpStatus());
         }

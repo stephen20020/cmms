@@ -1,6 +1,10 @@
 import { createContext, FC, ReactNode, useEffect, useReducer } from 'react';
 import { OwnUser, UserResponseDTO } from 'src/models/user';
-import api, { authHeader } from 'src/utils/api';
+import api, {
+  authHeader,
+  refreshAccessToken,
+  setSessionExpiredHandler
+} from 'src/utils/api';
 import { verify } from 'src/utils/jwt';
 import PropTypes from 'prop-types';
 import {
@@ -17,6 +21,8 @@ import {
   FieldType
 } from '../models/owns/fieldConfiguration';
 import { Company } from '../models/owns/company';
+import Request from '../models/owns/request';
+import Part from '../models/owns/part';
 import { PermissionEntity } from 'src/models/owns/role';
 import { Audit } from 'src/models/owns/audit';
 import OwnSubscription from '../models/owns/ownSubscription';
@@ -30,13 +36,13 @@ import Asset, { AssetDTO } from '../models/owns/asset';
 import Location from '../models/owns/location';
 import { useZendesk } from 'react-use-zendesk';
 import { UiConfiguration } from 'src/models/owns/uiConfiguration';
-import { googleTrackingId, IS_LOCALHOST } from '../config';
-import ReactGA from 'react-ga4';
-import { getLicenseValidity } from '../slices/license';
+import * as Sentry from '@sentry/react';
 import { fireGa4Event } from '../utils/overall';
 import { useUtmTracker } from '@nik0di3m/utm-tracker-hook';
 import { addDays } from 'date-fns';
 import { shutdown } from '@intercom/messenger-js-sdk';
+import Clarity from '@microsoft/clarity';
+import { clarityId, IS_LOCALHOST } from '../config';
 
 interface AuthState {
   isInitialized: boolean;
@@ -45,6 +51,13 @@ interface AuthState {
   company: Company | null;
   userSettings: UserSettings | null;
   companySettings: CompanySettings | null;
+}
+
+interface AuthResponse {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: string;
+  expiresAt: string; // ISO date string
 }
 
 export type FieldConfigurationsType = 'workOrder' | 'request';
@@ -56,8 +69,9 @@ interface AuthContextValue extends AuthState {
     password: string,
     ldapEnabled?: boolean
   ) => Promise<void>;
-  loginInternal: (accessToken: string) => void;
+  loginInternal: (accessToken: string, refreshToken: string) => void;
   logout: () => void;
+  logoutAll: () => Promise<void>;
   register: (
     values: any,
     invitationMode: boolean
@@ -245,12 +259,20 @@ const initialAuthState: AuthState = {
   companySettings: null
 };
 
-const setSession = (accessToken: string | null): void => {
+const setSession = (
+  accessToken: string | null,
+  refreshToken: string | null
+): void => {
   if (accessToken) {
     localStorage.setItem('accessToken', accessToken);
   } else {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('companyId');
+  }
+  if (refreshToken) {
+    localStorage.setItem('refreshToken', refreshToken);
+  } else {
+    localStorage.removeItem('refreshToken');
   }
 };
 
@@ -476,6 +498,7 @@ const AuthContext = createContext<AuthContextValue>({
   login: () => Promise.resolve(),
   loginInternal: () => null,
   logout: () => Promise.resolve(),
+  logoutAll: () => Promise.resolve(),
   register: () => Promise.resolve({ success: false, message: null }),
   getInfos: () => Promise.resolve(),
   patchUserSettings: () => Promise.resolve(),
@@ -517,26 +540,52 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
   const updateUserInfos = async () => {
     const user = await getUserInfos();
     setCompanyId(user.companyId);
-    const clarity = (window as any).clarity;
-    if (typeof clarity === 'function') {
-      clarity('identify', user.email);
-    }
     return user;
   };
-  const setupUser = async (companySettings: CompanySettings) => {
+  const setupUser = async (
+    user: UserResponseDTO,
+    companySettings: CompanySettings
+  ) => {
     switchLanguage({
-      lng: companySettings.generalPreferences.language.toLowerCase()
+      lng:
+        user.language?.toLowerCase() ||
+        companySettings.generalPreferences.language.toLowerCase()
+    });
+    if (clarityId)
+      Clarity.identify(
+        user.email,
+        undefined,
+        undefined,
+        user.firstName + ' ' + user.lastName
+      );
+    Sentry.setUser({
+      id: user.id,
+      email: user.email,
+      username: user.firstName + ' ' + user.lastName
     });
   };
   const getInfos = async (): Promise<void> => {
     try {
       const accessToken = window.localStorage.getItem('accessToken');
+      const refreshToken = window.localStorage.getItem('refreshToken');
 
+      let authenticated = false;
       if (accessToken && (await verify(accessToken))) {
-        setSession(accessToken);
+        authenticated = true;
+      } else if (refreshToken) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed) {
+          authenticated = true;
+        }
+      }
+
+      if (authenticated) {
+        const newAccessToken = window.localStorage.getItem('accessToken');
+        const newRefreshToken = window.localStorage.getItem('refreshToken');
+        setSession(newAccessToken, newRefreshToken);
         const user = await updateUserInfos();
         const company = await api.get<Company>(`companies/${user.companyId}`);
-        await setupUser(company.companySettings);
+        await setupUser(user, company.companySettings);
         dispatch({
           type: 'INITIALIZE',
           payload: {
@@ -575,7 +624,7 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     password: string,
     ldap?: boolean
   ): Promise<void> => {
-    const response = await api.post<{ accessToken: string }>(
+    const response = await api.post<AuthResponse>(
       `auth/signin${ldap ? '-ldap' : ''}`,
       ldap
         ? {
@@ -589,12 +638,12 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
           },
       { headers: authHeader(true) }
     );
-    const { accessToken } = response;
-    return loginInternal(accessToken);
+    const { accessToken, refreshToken } = response;
+    return loginInternal(accessToken, refreshToken);
   };
-  const loginInternal = async (accessToken: string) => {
+  const loginInternal = async (accessToken: string, refreshToken: string) => {
     globalDispatch(revertAll());
-    setSession(accessToken);
+    setSession(accessToken, refreshToken);
     try {
       loginZendesk(accessToken);
     } catch (err) {
@@ -602,7 +651,7 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     }
     const user = await updateUserInfos();
     const company = await api.get<Company>(`companies/${user.companyId}`);
-    await setupUser(company.companySettings);
+    await setupUser(user, company.companySettings);
     //@ts-ignore
     dispatch({
       type: 'LOGIN',
@@ -614,17 +663,16 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     });
   };
   const switchAccount = async (id: number): Promise<void> => {
-    const response = await api.get<{ accessToken: string }>(
+    const response = await api.get<AuthResponse>(
       `auth/switch-account?id=${id}`
     );
-    const { accessToken } = response;
+    const { accessToken, refreshToken } = response;
     Object.keys(localStorage)
       .filter((key) => key.endsWith('_filters'))
       .forEach((key) => localStorage.removeItem(key));
-    return loginInternal(accessToken);
+    return loginInternal(accessToken, refreshToken);
   };
-  const logout = async (): Promise<void> => {
-    setSession(null);
+  const clearSession = () => {
     try {
       logoutZendesk();
     } catch (err) {
@@ -635,13 +683,23 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     } catch (err) {
       console.error(err);
     }
-    //TODO this is not working
-    // caches.keys().then((names) => {
-    //   names.forEach((name) => {
-    //     caches.delete(name);
-    //   });
-    // });
+    setSession(null, null);
+    Sentry.setUser(null);
+    if (clarityId && !IS_LOCALHOST) Clarity.identify('');
     dispatch({ type: 'LOGOUT' });
+  };
+
+  const logout = async (): Promise<void> => {
+    // Send the refresh token so the server closes only this device's session.
+    await api.post('auth/logout', {
+      refreshToken: window.localStorage.getItem('refreshToken')
+    });
+    clearSession();
+  };
+
+  const logoutAll = async (): Promise<void> => {
+    await api.post('auth/logout-all', undefined);
+    clearSession();
   };
 
   const register = async (
@@ -663,7 +721,11 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
       // @ts-ignore
       window.lintrk('track', { conversion_id: 24670282 });
     }
-    const response = await api.post<{ message: string; success: boolean }>(
+    const response = await api.post<{
+      message: string;
+      success: boolean;
+      refreshToken: string;
+    }>(
       'auth/signup',
       {
         ...values,
@@ -675,11 +737,11 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
       },
       { headers: authHeader(true) }
     );
-    const { message, success } = response;
+    const { message, success, refreshToken } = response;
     if (message.startsWith('Successful') || invitationMode) {
       return;
     } else {
-      await loginInternal(message);
+      await loginInternal(message, refreshToken);
       return response;
     }
   };
@@ -754,12 +816,13 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     oldPassword: string;
     newPassword: string;
   }): Promise<boolean> => {
-    const response = await api.post<{ success: boolean }>(
-      `auth/updatepwd`,
-      values
-    );
-    const { success } = response;
-    return success;
+    const response = await api.post<{
+      accessToken: string;
+      refreshToken: string;
+    }>(`auth/updatepwd`, values);
+    const { accessToken, refreshToken } = response;
+    setSession(accessToken, refreshToken);
+    return true;
   };
   const resetPassword = async (email: string): Promise<boolean> => {
     const response = await api.get<{ success: boolean }>(
@@ -804,7 +867,7 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
   ): Promise<void> => {
     const generalPreferences = await api.patch<GeneralPreferences>(
       `general-preferences/${state.companySettings.generalPreferences.id}`,
-      { ...state.companySettings.generalPreferences, ...values }
+      values
     );
     dispatch({
       type: 'PATCH_GENERAL_PREFERENCES',
@@ -916,10 +979,17 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
         if (asset.primaryUser) {
           users.push(asset.primaryUser);
         }
+        if (asset.teams) {
+          asset.teams.forEach((team) => {
+            team.userIds.forEach((id) => users.push(id));
+          });
+        }
         if (asset.assignedTo) {
           users = users.concat(asset.assignedTo);
         }
-        return users.some((user1) => user1.id === user.id);
+        return users.some((user1) =>
+          typeof user1 === 'number' ? user1 === user.id : user1.id === user.id
+        );
       };
       return (
         state.user.id === entity.createdBy ||
@@ -929,15 +999,64 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     } else if (permissionEntity === PermissionEntity.LOCATIONS) {
       const isAssignedTo = (location: Location, user: OwnUser): boolean => {
         let users = [];
+        if (location.teams) {
+          location.teams.forEach((team) => {
+            team.userIds.forEach((id) => users.push(id));
+          });
+        }
         if (location.workers) {
           users = users.concat(location.workers);
+        }
+        return users.some((user1) =>
+          typeof user1 === 'number' ? user1 === user.id : user1.id === user.id
+        );
+      };
+      return (
+        state.user.id === entity.createdBy ||
+        state.user.role.editOtherPermissions.includes(permissionEntity) ||
+        isAssignedTo(entity as unknown as Location, state.user)
+      );
+    } else if (permissionEntity === PermissionEntity.REQUESTS) {
+      const isAssignedTo = (request: Request, user: OwnUser): boolean => {
+        let users = [];
+        if (request.primaryUser) {
+          users.push(request.primaryUser);
+        }
+        if (request.team) {
+          users = users.concat(request.team.users);
+        }
+        if (request.assignedTo) {
+          users = users.concat(request.assignedTo);
         }
         return users.some((user1) => user1.id === user.id);
       };
       return (
         state.user.id === entity.createdBy ||
         state.user.role.editOtherPermissions.includes(permissionEntity) ||
-        isAssignedTo(entity as unknown as Location, state.user)
+        isAssignedTo(entity as unknown as Request, state.user)
+      );
+    } else if (
+      permissionEntity === PermissionEntity.PARTS_AND_MULTIPARTS &&
+      'assignedTo' in entity
+    ) {
+      const isAssignedTo = (part: Part, user: OwnUser): boolean => {
+        let users = [];
+        if (part.teams) {
+          part.teams.forEach((team) => {
+            team.userIds.forEach((id) => users.push(id));
+          });
+        }
+        if (part.assignedTo) {
+          users = users.concat(part.assignedTo);
+        }
+        return users.some((user1) =>
+          typeof user1 === 'number' ? user1 === user.id : user1.id === user.id
+        );
+      };
+      return (
+        state.user.id === entity.createdBy ||
+        state.user.role.editOtherPermissions.includes(permissionEntity) ||
+        isAssignedTo(entity as unknown as Part, state.user)
       );
     }
     return (
@@ -1021,6 +1140,19 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
     getInfos();
   }, []);
 
+  useEffect(
+    () =>
+      // The session was revoked or expired and could not be refreshed (e.g. the
+      // user signed out on another device): clear it locally and go to login
+      // instead of leaving the user on a page where every request fails.
+      setSessionExpiredHandler(() => {
+        setSession(null, null);
+        Sentry.setUser(null);
+        dispatch({ type: 'LOGOUT' });
+      }),
+    []
+  );
+
   return (
     <AuthContext.Provider
       value={{
@@ -1028,6 +1160,7 @@ export const AuthProvider: FC<AuthProviderProps> = (props) => {
         method: 'JWT',
         login,
         logout,
+        logoutAll,
         register,
         getInfos,
         patchUser,

@@ -192,6 +192,8 @@ const locale = {
   no_account_yet: 'Još nemate račun?',
   signup_here: 'Registrujte se ovdje',
   wrong_credentials: 'Uneseni su pogrešni podaci za prijavu',
+  server_not_reachable:
+    'Backend server nije dostupan. Možete sačekati da se pokrene i pokušati ponovo.',
   lost_password: 'Zaboravili ste lozinku?',
   //work-orders
   link_wo: 'Povežite radne naloge',
@@ -1021,7 +1023,7 @@ const locale = {
   po_emails: 'E-mailovi narudžbenica',
   required_job_title: 'Polje za radno mjesto je obavezno',
   required_old_password: 'Molimo unesite trenutnu lozinku.',
-  invalid_password: 'Lozinka je prekratka - mora imati najmanje 8 znakova.',
+  invalid_password: 'Lozinka je prekratka - mora imati najmanje 12 znakova.',
   required_new_password: 'Lozinka nije unesena.',
   passwords_must_match: 'Lozinke se moraju podudarati',
   password_change_success: 'Lozinka je uspješno promijenjena',
@@ -1038,6 +1040,7 @@ const locale = {
   account_deleted: 'Račun je uspješno obrisan',
   account_delete_error: 'Greška pri brisanju računa',
   confirm_delete_account: 'Potvrdi brisanje računa',
+  delete_account_email_confirmation: 'Provjerite svoju e-poštu da potvrdite brisanje računa',
   notification_settings: 'Postavke obavještenja',
   notification_settings_description:
     'Upravljajte detaljima svojih obavještenja',
@@ -1500,6 +1503,7 @@ const locale = {
   reset: 'Reset',
   operation_success: 'Operacija je uspjela',
   edit_reading: 'Uredi očitanje',
-  are_you_sure_delete_reading: 'Jeste li sigurni da želite obrisati ovo očitanje?'
+  are_you_sure_delete_reading: 'Jeste li sigurni da želite obrisati ovo očitanje?',
+  conflict_retry: 'Resurs je izmijenjen drugim zahtjevom. Molimo pokušajte ponovo za 5 sekundi.'
 };
 export default locale;

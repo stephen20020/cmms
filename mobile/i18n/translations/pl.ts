@@ -192,6 +192,8 @@ const plJSON = {
   no_account_yet: 'Nie masz jeszcze konta?',
   signup_here: 'Zarejestruj się tutaj',
   wrong_credentials: 'Podano nieprawidłowe dane uwierzytelniające',
+  server_not_reachable:
+    'Serwer zaplecza jest niedostępny. Możesz poczekać, aż się uruchomi, i spróbować ponownie.',
   lost_password: 'Zapomniałeś hasła?',
   link_wo: 'Połącz zlecenia robocze',
   link_wo_description: 'Utwórz relacje między zleceniami roboczymi',
@@ -1017,7 +1019,7 @@ const plJSON = {
   required_job_title: 'Pole „Tytuł stanowiska” jest wymagane',
   required_old_password: 'Proszę podać aktualne hasło.',
   invalid_password:
-    'Hasło jest za krótkie - powinno mieć co najmniej 8 znaków.',
+    'Hasło jest za krótkie - powinno mieć co najmniej 12 znaków.',
   required_new_password: 'Nie podano hasła.',
   passwords_must_match: 'Hasła muszą być takie same',
   password_change_success: 'Hasło zostało pomyślnie zmienione',
@@ -1035,6 +1037,7 @@ const plJSON = {
   account_deleted: 'Konto zostało pomyślnie usunięte',
   account_delete_error: 'Błąd podczas usuwania konta',
   confirm_delete_account: 'Usuń konto',
+  delete_account_email_confirmation: 'Sprawdź swoją pocztę e-mail, aby potwierdzić usunięcie konta',
   notification_settings: 'Ustawienia powiadomień',
   notification_settings_description:
     'Zarządzaj szczegółami związanymi z powiadomieniami',
@@ -1337,7 +1340,7 @@ const plJSON = {
   home: 'Dom',
   user: 'Użytkownik',
   start_work_order: 'Rozpocznij zlecenie robocze',
-  priority_label: '{{priorytet}} priorytet',
+  priority_label: '{{priority}} priorytet',
   stop_work_order: 'Zatrzymaj timer',
   required_files_on_completion:
     'Pliki są wymagane do ukończenia zlecenia roboczego',
@@ -1509,6 +1512,7 @@ const plJSON = {
   reset: 'Reset',
   operation_success: 'Operacja zakończyła się sukcesem',
   edit_reading: 'Edytuj odczyt',
-  are_you_sure_delete_reading: 'Czy na pewno chcesz usunąć ten odczyt?'
+  are_you_sure_delete_reading: 'Czy na pewno chcesz usunąć ten odczyt?',
+  conflict_retry: 'Zasób został zmodyfikowany przez inne żądanie. Spróbuj ponownie za 5 sekund.'
 };
 export default plJSON;

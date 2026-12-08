@@ -1,5 +1,6 @@
 package com.grash.service;
 
+import com.grash.dto.AuthTokens;
 import com.grash.dto.LdapLoginRequest;
 import com.grash.exception.CustomException;
 import com.grash.model.Company;
@@ -7,8 +8,8 @@ import com.grash.model.Role;
 import com.grash.model.User;
 import com.grash.model.enums.RoleCode;
 import com.grash.repository.UserRepository;
-import com.grash.security.JwtTokenProvider;
 import com.grash.utils.Helper;
+import com.grash.utils.Sanitizer;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,10 +37,10 @@ public class LdapService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
-    private final JwtTokenProvider jwtTokenProvider;
     private final RoleService roleService;
     private final CompanyService companyService;
     private final CacheService cacheService;
+    private final RefreshTokenService refreshTokenService;
 
     @Autowired(required = false)
     private LdapAuthenticationProvider ldapAuthenticationProvider;
@@ -173,7 +174,8 @@ public class LdapService {
 
         List<String> userOus = getLdapUserOu(ldapUsername);
         user.setRole(getRoleForOu(userOus));
-
+        Sanitizer.sanitizeUser(user);
+        company.setName(Sanitizer.cleanText(company.getName()));
         user.setCompany(company);
         return user;
     }
@@ -217,7 +219,7 @@ public class LdapService {
     }
 
 
-    public String signinLdap(LdapLoginRequest ldapRequest) {
+    public AuthTokens signinLdap(LdapLoginRequest ldapRequest) {
         try {
             if (ldapAuthenticationProvider == null) {
                 throw new CustomException("LDAP authentication is not enabled", HttpStatus.FORBIDDEN);
@@ -272,11 +274,10 @@ public class LdapService {
                 List<String> userOus = getLdapUserOu(ldapUsername);
                 user.setRole(getRoleForOu(userOus));
             }
-
+            Sanitizer.sanitizeUser(user);
             user = userRepository.save(user);
             cacheService.putUserInCache(user);
-            return jwtTokenProvider.createToken(user.getEmail(),
-                    Collections.singletonList(user.getRole().getRoleType()));
+            return refreshTokenService.createTokenPair(user);
         } catch (AuthenticationException e) {
             throw new CustomException("LDAP authentication failed: " + e.getMessage(), HttpStatus.FORBIDDEN);
         }

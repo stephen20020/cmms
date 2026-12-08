@@ -7,15 +7,15 @@ import com.grash.factory.MailServiceFactory;
 import com.grash.model.User;
 import com.grash.model.SuperAccountRelation;
 import com.grash.repository.SuperAccountRelationRepository;
-import com.grash.repository.UserRepository;
 import com.grash.security.CurrentUser;
-import com.grash.security.JwtTokenProvider;
-import com.grash.service.CompanyService;
 import com.grash.service.LdapService;
+import com.grash.service.RateLimiterService;
+import com.grash.service.RefreshTokenService;
 import com.grash.service.UserService;
 import com.grash.service.VerificationTokenService;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -37,15 +37,16 @@ import java.util.*;
 @RequiredArgsConstructor
 public class AuthController {
 
+    private static final String TOO_MANY_ATTEMPTS_MESSAGE = "Too many attempts. Please try again later.";
+
     private final UserService userService;
     private final PasswordEncoder passwordEncoder;
     private final VerificationTokenService verificationTokenService;
     private final UserMapper userMapper;
     private final SuperAccountRelationRepository superAccountRelationRepository;
-    private final JwtTokenProvider jwtTokenProvider;
-    private final CompanyService companyService;
-    private final UserRepository userRepository;
     private final LdapService ldapService;
+    private final RefreshTokenService refreshTokenService;
+    private final RateLimiterService rateLimiterService;
     @Value("${frontend.url}")
     private String frontendUrl;
 
@@ -57,8 +58,18 @@ public class AuthController {
     )
     public ResponseEntity<AuthResponse> login(
             @Parameter(description = "User login credentials") @Valid @RequestBody UserLoginRequest userLoginRequest) {
-        AuthResponse authResponse = new AuthResponse(userService.signin(userLoginRequest.getEmail().toLowerCase(),
-                userLoginRequest.getPassword(), userLoginRequest.getType()));
+        String key = bruteForceKey(userLoginRequest.getEmail());
+        if (rateLimiterService.isBruteForceEnabled()) {
+            if (!rateLimiterService.tryConsumeLoginAttempt(key)) {
+                throw new CustomException(TOO_MANY_ATTEMPTS_MESSAGE, HttpStatus.TOO_MANY_REQUESTS);
+            }
+        }
+        AuthTokens tokens = userService.signin(userLoginRequest.getEmail().toLowerCase(),
+                userLoginRequest.getPassword(), userLoginRequest.getType());
+        if (rateLimiterService.isBruteForceEnabled()) {
+            rateLimiterService.resetLoginAttempts(key);
+        }
+        AuthResponse authResponse = AuthResponse.of(tokens);
         return new ResponseEntity<>(authResponse, HttpStatus.OK);
     }
 
@@ -70,7 +81,16 @@ public class AuthController {
     )
     public ResponseEntity<AuthResponse> signinLdap(
             @Parameter(description = "LDAP login credentials") @Valid @RequestBody LdapLoginRequest ldapLoginRequest) {
-        AuthResponse authResponse = new AuthResponse(ldapService.signinLdap(ldapLoginRequest));
+        String key = bruteForceKey(ldapLoginRequest.getUsername());
+        if (rateLimiterService.isBruteForceEnabled()) {
+            if (!rateLimiterService.tryConsumeLoginAttempt(key)) {
+                throw new CustomException(TOO_MANY_ATTEMPTS_MESSAGE, HttpStatus.TOO_MANY_REQUESTS);
+            }
+        }
+        AuthResponse authResponse = AuthResponse.of(ldapService.signinLdap(ldapLoginRequest));
+        if (rateLimiterService.isBruteForceEnabled()) {
+            rateLimiterService.resetLoginAttempts(key);
+        }
         return new ResponseEntity<>(authResponse, HttpStatus.OK);
     }
 
@@ -82,7 +102,7 @@ public class AuthController {
     public SignupSuccessResponse<UserResponseDTO> signup(@Parameter(description = "User signup data") @Valid @RequestBody UserSignupRequest user) {
         SignupSuccessResponse<User> response = userService.signup(user);
         return new SignupSuccessResponse<>(response.isSuccess(), response.getMessage(),
-                userMapper.toResponseDto(response.getUser()));
+                userMapper.toResponseDto(response.getUser()), response.getRefreshToken());
     }
 
 //    @PostMapping(
@@ -107,7 +127,7 @@ public class AuthController {
 //    }
 
     @GetMapping("/activate-account")
-    public void activateAcount(
+    public void activateAccount(
             @Parameter(description = "Account activation token") @RequestParam String token,
             HttpServletResponse httpServletResponse
     ) {
@@ -128,6 +148,7 @@ public class AuthController {
     ) {
         try {
             User user = verificationTokenService.confirmResetPassword(token);
+            rateLimiterService.resetResetPasswordAttempts(user.getEmail());
             httpServletResponse.setHeader("Location", frontendUrl + "/account/login?email=" + user.getEmail());
         } catch (Exception ex) {
             httpServletResponse.setHeader("Location", frontendUrl + "/account/register");
@@ -154,32 +175,65 @@ public class AuthController {
         return userMapper.toResponseDto(userService.whoami(req, false));
     }
 
-    @GetMapping("/refresh")
+    private static String bruteForceKey(@NotNull String identifier) {
+        return identifier.trim().toLowerCase();
+    }
+
+    @PostMapping("/refresh")
     @PreAuthorize("permitAll()")
-    public AuthResponse refresh(HttpServletRequest req) {
-        User user = userService.whoami(req, false);
-        return new AuthResponse(userService.refresh(user));
+    public AuthResponse refresh(@Parameter(description = "Refresh token request") @Valid @RequestBody RefreshTokenRequest refreshTokenRequest) {
+        AuthTokens tokens = refreshTokenService.rotate(refreshTokenRequest.getRefreshToken());
+        return AuthResponse.of(tokens);
+    }
+
+    @PostMapping("/logout")
+    @PreAuthorize("permitAll()")
+    public SuccessResponse logout(@Parameter(hidden = true) @CurrentUser User user,
+                                  @Parameter(description = "Refresh token of the session to close")
+                                  @RequestBody(required = false) LogoutRequest logoutRequest) {
+        String refreshToken = logoutRequest == null ? null : logoutRequest.getRefreshToken();
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            // Only close the session of the calling device; other devices stay signed in.
+            refreshTokenService.revoke(refreshToken, user);
+        } else {
+            // Legacy clients that don't send their refresh token: revoke everything.
+            userService.invalidateSessions(user);
+        }
+        return new SuccessResponse(true, "Logged out successfully");
+    }
+
+    @PostMapping("/logout-all")
+    @PreAuthorize("permitAll()")
+    public SuccessResponse logoutAll(@Parameter(hidden = true) @CurrentUser User user) {
+        userService.invalidateSessions(user);
+        return new SuccessResponse(true, "Logged out from all devices successfully");
     }
 
     @PreAuthorize("permitAll()")
     @GetMapping(value = "/resetpwd", produces = "application/json")
     public SuccessResponse resetPassword(@Parameter(description = "User email address for password reset") @RequestParam String email) {
+        String key = bruteForceKey(email);
+        if (rateLimiterService.isBruteForceEnabled()) {
+            if (!rateLimiterService.tryConsumeResetPasswordAttempt(key)) {
+                throw new CustomException(TOO_MANY_ATTEMPTS_MESSAGE, HttpStatus.TOO_MANY_REQUESTS);
+            }
+        }
         return userService.resetPasswordRequest(email);
     }
 
     @PreAuthorize("permitAll()")
     @PostMapping(value = "/updatepwd", produces = "application/json")
-    public ResponseEntity<SuccessResponse> updatePassword(@Parameter(description = "Password update request") @Valid @RequestBody UpdatePasswordRequest updatePasswordRequest, HttpServletRequest req) {
+    public AuthResponse updatePassword(@Parameter(description = "Password update request") @Valid @RequestBody UpdatePasswordRequest updatePasswordRequest, HttpServletRequest req) {
         User user = userService.whoami(req);
         String password = user.getPassword();
         String oldPassword = updatePasswordRequest.getOldPassword();
         if (passwordEncoder.matches(oldPassword, password)) {
             user.setPassword(passwordEncoder.encode(updatePasswordRequest.getNewPassword()));
-            userService.save(user);
-            return ResponseEntity.ok(new SuccessResponse(true, "Password changed successfully"));
+            userService.invalidateSessions(user);
+            AuthTokens tokens = refreshTokenService.createTokenPair(user);
+            return AuthResponse.of(tokens);
         } else {
-            return new ResponseEntity(new SuccessResponse(false, "Bad credentials"),
-                    HttpStatus.NOT_ACCEPTABLE);
+            throw new CustomException("Bad credentials", HttpStatus.NOT_ACCEPTABLE);
         }
     }
 
@@ -189,33 +243,43 @@ public class AuthController {
             @Parameter(description = "Target user ID to switch to") @RequestParam("id") Long id, @Parameter(hidden =
                     true) @CurrentUser User user
     ) {
+        CustomException accessDenied = new CustomException("Access denied", HttpStatus.FORBIDDEN);
         if (!user.getSuperAccountRelations().isEmpty()) {//user is superUser
             SuperAccountRelation superAccountRelation =
                     superAccountRelationRepository.findBySuperUser_IdAndChildUser_Id(user.getId(), id);
-            if (superAccountRelation == null) throw new CustomException("Access denied", HttpStatus.FORBIDDEN);
+            if (superAccountRelation == null) throw accessDenied;
             User childUser = userService.findById(id).get();
-            if (!childUser.isEnabled()) throw new CustomException("Access denied", HttpStatus.FORBIDDEN);
-            return new AuthResponse(jwtTokenProvider.createToken(childUser.getEmail(),
-                    Collections.singletonList(childUser.getRole().getRoleType())));
+            if (!childUser.isEnabled()) throw accessDenied;
+            return AuthResponse.of(refreshTokenService.createTokenPair(childUser));
         } else if (user.getParentSuperAccount() != null) { //user is child
             SuperAccountRelation superAccountRelation =
                     superAccountRelationRepository.findBySuperUser_IdAndChildUser_Id(id, user.getId());
-            if (superAccountRelation == null) throw new CustomException("Access denied", HttpStatus.FORBIDDEN);
+            if (superAccountRelation == null) throw accessDenied;
             User superUser = userService.findById(id).get();
-            if (!superUser.isEnabled()) throw new CustomException("Access denied", HttpStatus.FORBIDDEN);
-            return new AuthResponse(jwtTokenProvider.createToken(superUser.getEmail(),
-                    Collections.singletonList(superUser.getRole().getRoleType())));
+            if (!superUser.isEnabled()) throw accessDenied;
+            return AuthResponse.of(refreshTokenService.createTokenPair(superUser));
         }
-        throw new CustomException("Access denied", HttpStatus.FORBIDDEN);
+        throw accessDenied;
     }
 
-    @DeleteMapping("")
     @PreAuthorize("permitAll()")
-    public SuccessResponse deleteAccount(@Parameter(hidden = true) @CurrentUser User user) {
-        if (user.isOwnsCompany())
-            companyService.delete(user.getCompany().getId());
-        else userRepository.delete(user);
-        return new SuccessResponse(true, "Account deleted successfully");
+    @PostMapping(value = "/delete-account-request", produces = "application/json")
+    public SuccessResponse deleteAccountRequest(@Parameter(hidden = true) @CurrentUser User user) {
+        return userService.deleteAccountRequest(user);
+    }
+
+    @GetMapping("/delete-account-confirm")
+    public void deleteAccountConfirm(
+            @Parameter(description = "Account deletion token") @RequestParam String token,
+            HttpServletResponse httpServletResponse
+    ) {
+        try {
+            verificationTokenService.confirmDeleteAccount(token);
+            httpServletResponse.setHeader("Location", frontendUrl + "/account/deleted");
+        } catch (Exception ex) {
+            httpServletResponse.setHeader("Location", frontendUrl + "/account/register");
+        }
+        httpServletResponse.setStatus(302);
     }
 
 }

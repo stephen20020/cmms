@@ -150,11 +150,13 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 function RootNavigator() {
   const { t } = useTranslation();
   return (
-    <Stack.Navigator>
+    // Hide the back-button text: otherwise iOS shows the hidden tab screen's
+    // route name ("Root") next to the arrow.
+    <Stack.Navigator screenOptions={{ headerBackTitleVisible: false }}>
       <Stack.Screen
         name="Root"
         component={BottomTabNavigator}
-        options={{ header: () => null }}
+        options={{ headerShown: false }}
       />
       <Stack.Screen
         name="WODetails"

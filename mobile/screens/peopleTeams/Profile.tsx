@@ -1,4 +1,10 @@
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import {
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+  Dimensions
+} from 'react-native';
 import * as React from 'react';
 import { Fragment, useContext, useEffect, useState } from 'react';
 import { RootStackScreenProps } from '../../types';
@@ -10,6 +16,7 @@ import {
   Divider,
   HelperText,
   Portal,
+  RadioButton,
   Switch,
   Text,
   TextInput
@@ -27,6 +34,9 @@ import { OwnUser } from '../../models/user';
 import { formatImages } from '../../utils/overall';
 import { useAppTheme } from '../../custom-theme';
 import { IconWithLabel } from '../../components/IconWithLabel';
+import internationalization, {
+  supportedLanguages
+} from '../../i18n/i18n';
 
 export default function UserProfile({
   navigation,
@@ -40,7 +50,7 @@ export default function UserProfile({
     updatePassword,
     patchUser,
     deleteAccount,
-    logout
+    companySettings
   } = useAuth();
   const theme = useAppTheme();
   const { t } = useTranslation();
@@ -50,6 +60,13 @@ export default function UserProfile({
   const [openDeleteAccountDialog, setOpenDeleteAccountDialog] =
     useState<boolean>(false);
   const [deletingAccount, setDeletingAccount] = useState<boolean>(false);
+  const [openLanguageDialog, setOpenLanguageDialog] = useState<boolean>(false);
+  const [selectedLanguage, setSelectedLanguage] = useState<string>(
+    (user.language ||
+      companySettings?.generalPreferences?.language ||
+      'EN'
+    ).toLowerCase()
+  );
   const { uploadFiles } = useContext(CompanySettingsContext);
   const switches: {
     value: boolean;
@@ -118,12 +135,10 @@ export default function UserProfile({
               confirmPassword: ''
             }}
             validationSchema={Yup.object().shape({
-              oldPassword: Yup.string()
-                .required(t('required_old_password'))
-                .min(8, t('invalid_password')),
+              oldPassword: Yup.string().required(t('required_old_password')),
               newPassword: Yup.string()
                 .required(t('required_new_password'))
-                .min(8, t('invalid_password')),
+                .min(12, t('invalid_password')),
               confirmPassword: Yup.string().oneOf(
                 [Yup.ref('newPassword'), null],
                 t('passwords_must_match')
@@ -232,17 +247,56 @@ export default function UserProfile({
     try {
       await deleteAccount();
       setOpenDeleteAccountDialog(false);
-      showSnackBar(t('account_deleted'), 'success');
-      await logout();
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'Root' }]
-      });
+      showSnackBar(t('delete_account_email_confirmation'), 'info');
     } catch (err) {
       showSnackBar(t('account_delete_error'), 'error');
     } finally {
       setDeletingAccount(false);
     }
+  };
+
+  const renderLanguageDialog = () => {
+    return (
+      <Portal theme={theme}>
+        <Dialog
+          visible={openLanguageDialog}
+          onDismiss={() => setOpenLanguageDialog(false)}
+          style={{ backgroundColor: 'white', borderRadius: 5 }}
+        >
+          <Dialog.Title>{t('language')}</Dialog.Title>
+          <Dialog.Content>
+            <ScrollView style={{ maxHeight: Dimensions.get('window').height * 0.5 }}>
+              <RadioButton.Group
+                onValueChange={(value) => setSelectedLanguage(value)}
+                value={selectedLanguage}
+              >
+                {supportedLanguages.map((language) => (
+                  <RadioButton.Item
+                    key={language.code}
+                    label={language.label}
+                    value={language.code}
+                  />
+                ))}
+              </RadioButton.Group>
+            </ScrollView>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setOpenLanguageDialog(false)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              onPress={() => {
+                internationalization.changeLanguage(selectedLanguage);
+                patchUser({ language: selectedLanguage.toUpperCase() as any });
+                setOpenLanguageDialog(false);
+              }}
+            >
+              {t('save')}
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+    );
   };
 
   const renderDeleteAccountDialog = () => {
@@ -288,6 +342,7 @@ export default function UserProfile({
       }}
     >
       {renderChangePassword()}
+      {renderLanguageDialog()}
       {renderDeleteAccountDialog()}
       <View
         style={{
@@ -386,7 +441,9 @@ export default function UserProfile({
             {switches.map(({ title, value, accessor }, index) => (
               <Fragment key={accessor}>
                 <View style={styles.switchRow}>
-                  <Text style={{ flexShrink: 1, fontSize: 16 }}>{title}</Text>
+                  <Text variant="bodyMedium" style={{ flexShrink: 1 }}>
+                    {title}
+                  </Text>
                   <Switch
                     value={Boolean(
                       userSettings ? userSettings[accessor] : false
@@ -404,6 +461,31 @@ export default function UserProfile({
           </View>
         </View>
       )}
+
+      <View style={styles.section}>
+        <Text variant="titleMedium" style={styles.sectionTitle}>
+          {t('language')}
+        </Text>
+        <View style={styles.sectionContent}>
+          <TouchableOpacity onPress={() => setOpenLanguageDialog(true)}>
+            <IconWithLabel
+              label={
+                supportedLanguages.find(
+                  (l) =>
+                    l.code ===
+                    (
+                      user.language ||
+                      companySettings?.generalPreferences?.language ||
+                      'EN'
+                    ).toLowerCase()
+                )?.label || 'English'
+              }
+              icon="translate"
+              color={theme.colors.grey}
+            />
+          </TouchableOpacity>
+        </View>
+      </View>
 
       <View style={{ padding: 20 }}>
         <Button

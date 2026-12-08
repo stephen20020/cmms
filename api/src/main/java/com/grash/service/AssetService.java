@@ -20,6 +20,7 @@ import com.grash.model.enums.RoleType;
 import com.grash.model.enums.webhook.WebhookEvent;
 import com.grash.repository.AssetRepository;
 import com.grash.utils.Helper;
+import com.grash.utils.Sanitizer;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.MessageSource;
@@ -94,6 +95,12 @@ public class AssetService {
         if ((asset.getBarCode() == null || asset.getBarCode().isBlank()) && Boolean.TRUE.equals(user.getCompany().getCompanySettings().getGeneralPreferences().getAutoGenerateAssetBarcode())) {
             asset.setBarCode(UUID.randomUUID().toString());
         }
+        if (asset.getParentAsset() != null && asset.getLocation() == null) {
+            asset.setLocation(assetRepository.findById(asset.getParentAsset().getId())
+                    .orElseThrow(() -> new CustomException("Parent asset not found", HttpStatus.NOT_FOUND))
+                    .getLocation());
+        }
+        Sanitizer.sanitizeAsset(asset);
         Asset savedAsset = assetRepository.saveAndFlush(asset);
         em.refresh(savedAsset);
         Map<String, Object> webhookPayload = new HashMap<>();
@@ -132,7 +139,9 @@ public class AssetService {
             if (asset.getCustomFields() != null && !asset.getCustomFields().isEmpty()) {
                 setAssetCustomFields(savedAsset, asset.getCustomFields(), company);
             }
-            Asset patchedAsset = assetRepository.saveAndFlush(assetMapper.updateAsset(savedAsset, asset));
+            Asset patchedAsset = assetMapper.updateAsset(savedAsset, asset);
+            Sanitizer.sanitizeAsset(patchedAsset);
+            patchedAsset = assetRepository.saveAndFlush(patchedAsset);
             em.refresh(patchedAsset);
 
             if (previousStatus != patchedAsset.getStatus()) {
@@ -298,7 +307,10 @@ public class AssetService {
         searchCriteria.getFilterFields().forEach(builder::with);
         Pageable page = PageRequest.of(searchCriteria.getPageNum(), searchCriteria.getPageSize(),
                 searchCriteria.getDirection(), searchCriteria.getSortField());
-        return assetRepository.findAll(builder.build(), page).map(asset -> assetMapper.toShowDto(asset, this));
+        Page<Asset> assets = assetRepository.findAll(builder.build(), page);
+        Set<Long> parentIdsWithChildren = getParentIdsWithChildren(
+                assets.getContent().stream().map(Asset::getId).collect(Collectors.toList()));
+        return assets.map(asset -> assetMapper.toShowDto(asset, parentIdsWithChildren));
     }
 
     public SearchCriteria getSearchCriteria(User user, SearchCriteria searchCriteria) {
@@ -452,10 +464,11 @@ public class AssetService {
         RequestPortal requestPortal = requestPortalService.findByUuidByUser(portalUUID).get();
         if (requestPortal.getFields().stream().anyMatch(requestPortalField -> requestPortalField.getAsset() != null && requestPortalField.getType().equals(PortalFieldType.ASSET)))
             throw new CustomException("This portal is not configured to show assets", HttpStatus.FORBIDDEN);
+        Long companyId = requestPortal.getCompany().getId();
         if (locationId == null) {
-            assets = findByCompany(requestPortal.getCompany().getId());
+            assets = findByCompany(companyId);
         } else {
-            assets = findByLocation(locationId);
+            assets = assetRepository.findByLocation_IdAndCompany_Id(locationId, companyId);
         }
         return assets;
     }
@@ -561,6 +574,7 @@ public class AssetService {
             optionalPart.ifPresent(parts::add);
         });
         asset.setParts(parts);
+        Sanitizer.sanitizeAsset(asset);
 
 //        assetRepository.save(asset);
     }
@@ -639,6 +653,13 @@ public class AssetService {
 
     public Boolean hasChildren(Long assetId) {
         return assetRepository.countByParentAsset_Id(assetId) > 0;
+    }
+
+    public Set<Long> getParentIdsWithChildren(Collection<Long> assetIds) {
+        if (assetIds == null || assetIds.isEmpty()) {
+            return Collections.emptySet();
+        }
+        return new HashSet<>(assetRepository.findParentIdsWithChildren(assetIds));
     }
 
     public long getMTBF(Long assetId, Date start, Date end) {

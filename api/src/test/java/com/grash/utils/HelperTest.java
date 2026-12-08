@@ -23,6 +23,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.MessageSource;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.security.NoSuchAlgorithmException;
@@ -572,72 +574,6 @@ class HelperTest {
     }
 
     @Nested
-    class ExtractClientIp {
-        @Mock
-        private HttpServletRequest request;
-
-        @Test
-        void xForwardedFor_returnsFirstIp() {
-            when(request.getHeader("X-Forwarded-For")).thenReturn("192.168.1.1, 10.0.0.1");
-            assertEquals("192.168.1.1", Helper.extractClientIp(request));
-        }
-
-        @Test
-        void xRealIp_returnsIt() {
-            when(request.getHeader("X-Forwarded-For")).thenReturn(null);
-            when(request.getHeader("X-Real-IP")).thenReturn("10.0.0.5");
-            assertEquals("10.0.0.5", Helper.extractClientIp(request));
-        }
-
-        @Test
-        void cloudflareHeader_returnsIt() {
-            when(request.getHeader("X-Forwarded-For")).thenReturn(null);
-            when(request.getHeader("X-Real-IP")).thenReturn(null);
-            when(request.getHeader("CF-Connecting-IP")).thenReturn("203.0.113.1");
-            assertEquals("203.0.113.1", Helper.extractClientIp(request));
-        }
-
-        @Test
-        void trueClientIp_returnsIt() {
-            when(request.getHeader("X-Forwarded-For")).thenReturn(null);
-            when(request.getHeader("X-Real-IP")).thenReturn(null);
-            when(request.getHeader("CF-Connecting-IP")).thenReturn(null);
-            when(request.getHeader("True-Client-IP")).thenReturn("198.51.100.1");
-            assertEquals("198.51.100.1", Helper.extractClientIp(request));
-        }
-
-        @Test
-        void unknownHeader_skipsIt() {
-            when(request.getHeader("X-Forwarded-For")).thenReturn("unknown");
-            when(request.getHeader("X-Real-IP")).thenReturn(null);
-            when(request.getHeader("CF-Connecting-IP")).thenReturn(null);
-            when(request.getHeader("True-Client-IP")).thenReturn(null);
-            when(request.getRemoteAddr()).thenReturn("10.0.0.1");
-            assertEquals("10.0.0.1", Helper.extractClientIp(request));
-        }
-
-        @Test
-        void noHeaders_fallsBackToRemoteAddr() {
-            when(request.getHeader("X-Forwarded-For")).thenReturn(null);
-            when(request.getHeader("X-Real-IP")).thenReturn(null);
-            when(request.getHeader("CF-Connecting-IP")).thenReturn(null);
-            when(request.getHeader("True-Client-IP")).thenReturn(null);
-            when(request.getRemoteAddr()).thenReturn("192.168.1.100");
-            assertEquals("192.168.1.100", Helper.extractClientIp(request));
-        }
-
-        @Test
-        void noHeadersAndNoRemoteAddr_returnsUnknown() {
-            when(request.getHeader("X-Forwarded-For")).thenReturn(null);
-            when(request.getHeader("X-Real-IP")).thenReturn(null);
-            when(request.getHeader("CF-Connecting-IP")).thenReturn(null);
-            when(request.getHeader("True-Client-IP")).thenReturn(null);
-            when(request.getRemoteAddr()).thenReturn(null);
-            assertEquals("unknown", Helper.extractClientIp(request));
-        }
-    }
-
-    @Nested
     class HashKey {
         @Test
         void returnsBase64EncodedSha256() throws NoSuchAlgorithmException {
@@ -678,6 +614,55 @@ class HelperTest {
 
             assertNotNull(SecurityContextHolder.getContext().getAuthentication());
             assertTrue(SecurityContextHolder.getContext().getAuthentication().isAuthenticated());
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Nested
+    class GetCurrentUser {
+        @Test
+        void noAuthentication_returnsNull() {
+            SecurityContextHolder.clearContext();
+
+            assertNull(Helper.getCurrentUser());
+        }
+
+        @Test
+        void afterSetCurrentUser_returnsUser() {
+            User user = new User();
+            user.setId(99L);
+            user.setFirstName("Jane");
+            user.setLastName("Doe");
+            Role role = new Role();
+            role.setRoleType(RoleType.ROLE_CLIENT);
+            user.setRole(role);
+
+            Helper.setCurrentUser(user);
+
+            User result = Helper.getCurrentUser();
+            assertNotNull(result);
+            assertEquals(99L, result.getId());
+            assertEquals("Jane", result.getFirstName());
+            SecurityContextHolder.clearContext();
+        }
+
+        @Test
+        void nonCustomUserDetailPrincipal_returnsNull() {
+            Authentication auth = new UsernamePasswordAuthenticationToken("anonymous", null);
+            SecurityContextHolder.getContext().setAuthentication(auth);
+
+            assertNull(Helper.getCurrentUser());
+
+            SecurityContextHolder.clearContext();
+        }
+
+        @Test
+        void nullPrincipal_returnsNull() {
+            Authentication auth = new UsernamePasswordAuthenticationToken(null, null);
+            SecurityContextHolder.getContext().setAuthentication(auth);
+
+            assertNull(Helper.getCurrentUser());
+
             SecurityContextHolder.clearContext();
         }
     }

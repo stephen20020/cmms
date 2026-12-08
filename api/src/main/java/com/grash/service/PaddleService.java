@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.grash.dto.license.SelfHostedPlan;
 import com.grash.dto.checkout.CheckoutRequest;
 import com.grash.dto.checkout.CheckoutResponse;
+import com.grash.dto.paddle.subscription.UpdateSubscriptionRequest;
 import com.grash.exception.CustomException;
 import com.grash.model.User;
 import com.grash.model.Subscription;
@@ -15,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
@@ -45,9 +47,11 @@ public class PaddleService {
     private String frontendHomeUrl;
 
     private String paddleApiUrl;
-    private final RestTemplate restTemplate = new RestTemplate();
+    private RestTemplate restTemplate;
     @Value("${cloud-version}")
     private boolean cloudVersion;
+
+    private final CacheService cacheService;
 
     @PostConstruct
     public void init() {
@@ -55,9 +59,10 @@ public class PaddleService {
         this.paddleApiUrl = "sandbox".equalsIgnoreCase(paddleEnvironment)
                 ? "https://sandbox-api.paddle.com"
                 : "https://api.paddle.com";
+        this.restTemplate = new RestTemplate(new HttpComponentsClientHttpRequestFactory());
     }
 
-    public CheckoutResponse createCheckoutSession(CheckoutRequest request) {
+    public CheckoutResponse createCheckoutSession(CheckoutRequest request, @Nullable String email) {
         if (request.getUserId() == null && request.getEmail() == null)
             throw new CustomException("Email and ID cannot be null", HttpStatus.BAD_REQUEST);
         boolean selfHosted = request.getUserId() == null;
@@ -84,15 +89,14 @@ public class PaddleService {
         transactionRequest.setItems(Collections.singletonList(item));
 
         // Set customer email
-        String email = (request.getUserId() == null ? request.getEmail() :
-                userService.findById(request.getUserId()).get().getEmail()).trim().toLowerCase();
-        transactionRequest.setCustomerEmail(email);
+        String resolvedEmail = email != null ? email : request.getEmail();
+        transactionRequest.setCustomerEmail(resolvedEmail.trim().toLowerCase());
 
         // Set custom data (metadata)
         Map<String, String> customData = new HashMap<>();
         customData.put("planId", request.getPlanId());
         if (request.getUserId() != null) customData.put("userId", request.getUserId().toString());
-        customData.put("email", email);
+        customData.put("email", resolvedEmail);
         transactionRequest.setCustomData(customData);
 
         // Set checkout settings
@@ -195,6 +199,8 @@ public class PaddleService {
         savedSubscription.setEndsOn(endsOn);
         //avoid setting scheduledDate fields
         savedSubscription.setUsersCount(usersCount);
+
+        companyUsers.forEach(user -> cacheService.evictUserFromCache(user.getEmail()));
     }
 
     public String createCustomerPortalSession(String customerId, @Nullable String subscriptionId) {
@@ -374,6 +380,94 @@ public class PaddleService {
         } else {
             throw new CustomException("Failed to retrieve customer email", HttpStatus.NOT_FOUND);
         }
+    }
+
+    public void updateSubscription(Subscription savedSubscription, UpdateSubscriptionRequest request) {
+        SubscriptionPlan newPlan =
+                subscriptionPlanService.findByCode(request.getPlanId().split("-")[0].toUpperCase())
+                        .orElseThrow(() -> new CustomException("Plan not found", HttpStatus.BAD_REQUEST));
+
+        boolean newMonthly = request.getPlanId().toLowerCase().contains("monthly");
+        String priceId = newMonthly ? newPlan.getMonthlyPaddlePriceId() : newPlan.getYearlyPaddlePriceId();
+        int newQuantity = request.getQuantity();
+
+        if (newPlan.getId().equals(savedSubscription.getSubscriptionPlan().getId()) &&
+                newQuantity == savedSubscription.getUsersCount() && savedSubscription.isMonthly() == newMonthly) {
+            throw new CustomException("There is no change in the plan or users count", HttpStatus.NOT_ACCEPTABLE);
+        }
+
+        String prorationMode = inferProrationBillingMode(savedSubscription, newPlan, newQuantity, newMonthly);
+
+        SubscriptionItemUpdate item = new SubscriptionItemUpdate();
+        item.setPriceId(priceId);
+        item.setQuantity(newQuantity);
+
+        updateSubscriptionItems(savedSubscription.getPaddleSubscriptionId(),
+                Collections.singletonList(item), prorationMode);
+    }
+
+    private String inferProrationBillingMode(Subscription savedSubscription, SubscriptionPlan newPlan,
+                                             int newQuantity, boolean monthly) {
+        boolean frequencyChanged = savedSubscription.isMonthly() != monthly;
+
+        if (frequencyChanged) {
+            // Paddle requires prorated_immediately, full_immediately, or do_not_bill here.
+            return "prorated_immediately";
+        }
+
+        int currentQuantity = savedSubscription.getUsersCount();
+        SubscriptionPlan currentPlan = savedSubscription.getSubscriptionPlan();
+        double currentCost = currentQuantity * (savedSubscription.isMonthly() ? currentPlan.getMonthlyCostPerUser() :
+                currentPlan.getYearlyCostPerUser());
+        double newCost = newQuantity * (monthly ? newPlan.getMonthlyCostPerUser() : newPlan.getYearlyCostPerUser());
+        double toCharge = newCost - currentCost;
+        if (toCharge > 0.01) return "prorated_immediately";
+        else return "prorated_next_billing_period";
+    }
+
+    private void updateSubscriptionItems(String paddleSubscriptionId, List<SubscriptionItemUpdate> items,
+                                         String prorationBillingMode) {
+        HttpHeaders headers = getHttpHeaders();
+
+        UpdateSubscriptionItemsRequest body = new UpdateSubscriptionItemsRequest();
+        body.setItems(items);
+        body.setProrationBillingMode(prorationBillingMode);
+
+        HttpEntity<UpdateSubscriptionItemsRequest> entity = new HttpEntity<>(body, headers);
+
+        try {
+            ResponseEntity<Object> response = restTemplate.exchange(
+                    paddleApiUrl + "/subscriptions/" + paddleSubscriptionId,
+                    HttpMethod.PATCH,
+                    entity,
+                    Object.class
+            );
+
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                throw new CustomException("Failed to update Paddle subscription", HttpStatus.INTERNAL_SERVER_ERROR);
+            }
+        } catch (CustomException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new CustomException("Error updating Paddle subscription: " + e.getMessage(),
+                    HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @Data
+    private static class UpdateSubscriptionItemsRequest {
+        private List<SubscriptionItemUpdate> items;
+
+        @JsonProperty("proration_billing_mode")
+        private String prorationBillingMode;
+    }
+
+    @Data
+    public static class SubscriptionItemUpdate {
+        @JsonProperty("price_id")
+        private String priceId;
+
+        private Integer quantity;
     }
 
     // Portal Session Response DTOs

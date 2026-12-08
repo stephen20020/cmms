@@ -24,17 +24,15 @@ import com.grash.model.enums.webhook.WOField;
 import com.grash.model.enums.webhook.WebhookEvent;
 import com.grash.model.enums.workflow.WFMainCondition;
 
+import com.grash.repository.FileRepository;
 import com.grash.repository.WorkOrderRepository;
 import com.grash.utils.Helper;
 import com.grash.utils.MultipartFileImpl;
+import com.grash.utils.PdfReportUtils;
+import com.grash.utils.Sanitizer;
 import com.grash.utils.TenantAspectUtils;
+import com.grash.utils.TextDirectionUtils;
 import com.itextpdf.html2pdf.HtmlConverter;
-import com.itextpdf.html2pdf.ConverterProperties;
-import com.itextpdf.html2pdf.attach.ITagWorker;
-import com.itextpdf.html2pdf.attach.ITagWorkerFactory;
-import com.itextpdf.html2pdf.attach.ProcessorContext;
-import com.itextpdf.html2pdf.attach.impl.DefaultTagWorkerFactory;
-import com.itextpdf.styledxmlparser.node.IElementNode;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import jakarta.transaction.Transactional;
@@ -49,17 +47,19 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.util.Pair;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import org.thymeleaf.context.Context;
-import org.thymeleaf.spring5.SpringTemplateEngine;
+import org.thymeleaf.spring6.SpringTemplateEngine;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.*;
 
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -97,6 +97,7 @@ public class WorkOrderService {
     private final IntercomService intercomService;
     private final ReviewEligibilityService reviewEligibilityService;
     private final BrandingService brandingService;
+    private final LocationFilterService locationFilterService;
     private final WorkOrderHistoryService workOrderHistoryService;
     private final SpringTemplateEngine thymeleafTemplateEngine;
     private final StorageServiceFactory storageServiceFactory;
@@ -108,6 +109,7 @@ public class WorkOrderService {
     private ScheduleService scheduleService;
     private PreventiveMaintenanceService preventiveMaintenanceService;
     private PreventiveMaintenanceMapper preventiveMaintenanceMapper;
+    private final FileRepository fileRepository;
 
     @Transactional
     public WorkOrder create(WorkOrder workOrder, Company company) {
@@ -126,6 +128,11 @@ public class WorkOrderService {
         }
         workOrder.setCustomId(getWorkOrderNumber(company));
         workOrder.setId(null);
+        workOrder.setCompletedBy(null);
+        workOrder.setCompletedOn(null);
+        workOrder.setSignature(null);
+        workOrder.setArchived(false);
+        Sanitizer.sanitizeWorkOrder(workOrder);
 
         WorkOrder savedWorkOrder = workOrderRepository.saveAndFlush(workOrder);
         em.refresh(savedWorkOrder);
@@ -203,6 +210,7 @@ public class WorkOrderService {
                     null;
 
             WorkOrder newWorkOrder = workOrderMapper.updateWorkOrder(savedWorkOrder, workOrder);
+            Sanitizer.sanitizeWorkOrder(newWorkOrder);
             if (!workOrder.getCustomFields().isEmpty()) {
                 setWOCustomFields(newWorkOrder, workOrder.getCustomFields(), user.getCompany());
             }
@@ -267,6 +275,13 @@ public class WorkOrderService {
 
     @Transactional
     protected void delete(WorkOrder workOrder, Company company) {
+        Request parentRequest = workOrder.getParentRequest();
+        if (parentRequest != null) {
+            WorkOrder requestWorkOrder = parentRequest.getWorkOrder();
+            if (requestWorkOrder != null && requestWorkOrder.getId().equals(workOrder.getId())) {
+                parentRequest.setWorkOrder(null);
+            }
+        }
         Map<String, Object> webhookPayload = new HashMap<>();
         webhookPayload.put("workOrderId", workOrder.getId());
         webhookPayload.put("workOrderTitle", workOrder.getTitle());
@@ -360,11 +375,36 @@ public class WorkOrderService {
     }
 
     public Page<WorkOrder> findBySearchCriteria(SearchCriteria searchCriteria) {
+        locationFilterService.expandLocationFilters(searchCriteria);
         SpecificationBuilder<WorkOrder> builder = new SpecificationBuilder<>();
         searchCriteria.getFilterFields().forEach(builder::with);
         Pageable page = PageRequest.of(searchCriteria.getPageNum(), searchCriteria.getPageSize(),
                 searchCriteria.getDirection(), searchCriteria.getSortField());
         return workOrderRepository.findAll(builder.build(), page);
+    }
+
+    public Page<WorkOrder> findBySearchCriteriaWithEntityGraph(SearchCriteria searchCriteria) {
+        locationFilterService.expandLocationFilters(searchCriteria);
+        SpecificationBuilder<WorkOrder> builder = new SpecificationBuilder<>();
+        searchCriteria.getFilterFields().forEach(builder::with);
+        Pageable page = PageRequest.of(searchCriteria.getPageNum(), searchCriteria.getPageSize(),
+                searchCriteria.getDirection(), searchCriteria.getSortField());
+        Specification<WorkOrder> baseSpec = builder.build();
+        Specification<WorkOrder> fetchSpec = (root, query, criteriaBuilder) -> {
+            if (query.getResultType() != Long.class && query.getResultType() != long.class) {
+                root.fetch(WorkOrder_.asset, JoinType.LEFT);
+                root.fetch(WorkOrder_.location, JoinType.LEFT);
+                root.fetch(WorkOrder_.category, JoinType.LEFT);
+                root.fetch(WorkOrder_.primaryUser, JoinType.LEFT);
+                root.fetch(WorkOrder_.team, JoinType.LEFT);
+                root.fetch(WorkOrder_.image, JoinType.LEFT);
+                root.fetch(WorkOrder_.completedBy, JoinType.LEFT);
+                root.fetch(WorkOrder_.parentPreventiveMaintenance, JoinType.LEFT);
+                root.fetch(WorkOrder_.parentRequest, JoinType.LEFT);
+            }
+            return baseSpec == null ? null : baseSpec.toPredicate(root, query, criteriaBuilder);
+        };
+        return workOrderRepository.findAll(fetchSpec, page);
     }
 
     public WorkOrder save(WorkOrder workOrder) {
@@ -536,6 +576,7 @@ public class WorkOrderService {
             optionalCustomer.ifPresent(customers::add);
         });
         workOrder.setCustomers(customers);
+        Sanitizer.sanitizeWorkOrder(workOrder);
     }
 
     public Collection<WorkOrder> findByCreatedByAndCreatedAtBetween(Long id, Date date1, Date date2) {
@@ -806,9 +847,17 @@ public class WorkOrderService {
         if (dto.getSignature() != null && !licenseService.hasEntitlement(LicenseEntitlement.SIGNATURE_CAPTURE))
             throw new CustomException("You need a license to add signature to work order",
                     HttpStatus.FORBIDDEN);
+        if (dto.getSignature() != null && !dto.getSignature().trim().isEmpty()
+                && !dto.getSignature().trim().startsWith("data:image/"))
+            throw new CustomException("Invalid signature format",
+                    HttpStatus.BAD_REQUEST);
+        if (dto.getStatus() == Status.COMPLETE && mutableWO.isRequiredSignature()
+                && (dto.getSignature() == null || dto.getSignature().trim().isEmpty()))
+            throw new CustomException("Signature is required to complete this work order",
+                    HttpStatus.BAD_REQUEST);
         mutableWO.setSignature(dto.getSignature());
         mutableWO.setStatus(dto.getStatus());
-        mutableWO.setFeedback(dto.getFeedback());
+        mutableWO.setFeedback(Sanitizer.cleanText(dto.getFeedback()));
 
         if (dto.getStatus() != Status.COMPLETE) {
             mutableWO.setCompletedOn(null);
@@ -831,7 +880,7 @@ public class WorkOrderService {
                         scheduleService.scheduleNextWorkOrderJobAfterCompletion(mutableWO.getParentPreventiveMaintenance().getSchedule().getId(), mutableWO.getCompletedOn());
                 }
                 Collection<Labor> labors = laborService.findByWorkOrder(id);
-                Collection<Labor> primaryTimes = labors.stream().filter(Labor::isLogged).collect(Collectors.toList());
+                Collection<Labor> primaryTimes = labors.stream().filter(Labor::isLogged).toList();
                 primaryTimes.forEach(laborService::stop);
             }
             WorkOrder patchedWorkOrder = saveAndFlushWithWebhook(mutableWO, user.getCompany(),
@@ -890,18 +939,29 @@ public class WorkOrderService {
         } else throw new CustomException("Forbidden", HttpStatus.FORBIDDEN);
     }
 
-    public byte[] generatePdfBytes(WorkOrder savedWorkOrder, User user, ReportConfig config) {
+    public void generatePdfStream(Long id, User user, ReportConfig config, OutputStream outputStream) {
+        Optional<WorkOrder> optionalWorkOrder = findById(id);
+        if (optionalWorkOrder.isPresent()) {
+            WorkOrder savedWorkOrder = optionalWorkOrder.get();
+            if (savedWorkOrder.canBeViewedBy(user)) {
+                generatePdfStream(savedWorkOrder, user, config, outputStream);
+            } else throw new CustomException("Access denied", HttpStatus.FORBIDDEN);
+        } else throw new CustomException("Not found", HttpStatus.NOT_FOUND);
+    }
+
+    public void generatePdfStream(WorkOrder savedWorkOrder, User user, ReportConfig config, OutputStream outputStream) {
         StorageService storageService = storageServiceFactory.getStorageService();
         Context thymeleafContext = new Context();
         thymeleafContext.setLocale(Helper.getLocale(user));
         Optional<User> creator = savedWorkOrder.getCreatedBy() == null ? Optional.empty() :
                 userService.findById(savedWorkOrder.getCreatedBy());
         List<Task> tasks = taskService.findByWorkOrder(savedWorkOrder.getId());
-        Map<Long, String[]> tasksImagesUrls = tasks.stream()
+        Map<Long, String[]> tasksImagesPaths = tasks.stream()
                 .collect(Collectors.toMap(
                         Task::getId,
                         task -> task.getImages().stream()
-                                .map(image -> storageService.generateSignedUrl(image, 5))
+                                .map(PdfReportUtils::getImageReportStoragePath)
+                                .filter(Objects::nonNull)
                                 .toArray(String[]::new)
                 ));
         Collection<PartQuantity> partQuantities = config.isCost() ?
@@ -920,21 +980,26 @@ public class WorkOrderService {
                 new CommentCriteria() {{
                     setWorkOrderId(savedWorkOrder.getId());
                 }}, user) : Collections.emptyList();
-        Map<Long, String[]> commentFilesUrls = comments.stream()
+        Map<Long, String[]> commentFilesPaths = comments.stream()
                 .collect(Collectors.toMap(
                         Comment::getId,
                         comment -> comment.getFiles().stream()
-                                .map(file -> storageService.generateSignedUrl(file, 5))
+                                .map(PdfReportUtils::getImageReportStoragePath)
+                                .filter(Objects::nonNull)
                                 .toArray(String[]::new)
                 ));
-        String[] workOrderFilesUrls = config.isFiles() ? savedWorkOrder.getFiles().stream()
-                .map(file -> storageService.generateSignedUrl(file, 5))
+        String[] workOrderFilesPaths = config.isFiles() ? savedWorkOrder.getFiles().stream()
+                .map(PdfReportUtils::getImageReportStoragePath)
+                .filter(Objects::nonNull)
                 .toArray(String[]::new) : new String[0];
+        String reportColor = PdfReportUtils.resolveReportColor(
+                user.getCompany().getCompanySettings().getGeneralPreferences().getColor(),
+                brandingService.getMailBackgroundColor());
         Map<String, Object> variables = new HashMap<String, Object>() {{
             put("companyName", user.getCompany().getName());
             put("companyPhone", user.getCompany().getPhone());
             put("companyLogo", user.getCompany().getLogo() == null ? null :
-                    storageService.generateSignedUrl(user.getCompany().getLogo(), 5));
+                    PdfReportUtils.getImageReportStoragePath(user.getCompany().getLogo()));
             put("currency",
                     user.getCompany().getCompanySettings().getGeneralPreferences().getCurrency().getCode());
             put("dateFormat", user.getCompany().getCompanySettings().getGeneralPreferences().getDateFormat());
@@ -954,43 +1019,37 @@ public class WorkOrderService {
             put("workOrderHistories", workOrderHistories);
             put("partQuantities", partQuantities);
             put("environment", environment);
-            put("tasksImagesUrls", tasksImagesUrls);
+            put("tasksImagesPaths", tasksImagesPaths);
             put("messageSource", messageSource);
             put("locale", Helper.getLocale(user));
-            String companyColor = user.getCompany().getCompanySettings().getGeneralPreferences().getColor();
-            put("backgroundColor", companyColor != null && !companyColor.isBlank() ? companyColor :
-                    brandingService.getMailBackgroundColor()
-            );
+            put("dir", Helper.isRtl(user.getCompany()) ? "rtl" : "ltr");
             put("reportConfig", config);
             put("comments", comments);
-            put("commentFilesUrls", commentFilesUrls);
-            put("workOrderFilesUrls", workOrderFilesUrls);
-            put("workOrderImageUrl", savedWorkOrder.getImage() == null ? null :
-                    storageService.generateSignedUrl(savedWorkOrder.getImage(), 5));
+            put("commentFilesPaths", commentFilesPaths);
+            put("workOrderFilesPaths", workOrderFilesPaths);
+            put("backgroundColor", reportColor);
+            put("workOrderImagePath", savedWorkOrder.getImage() == null ? null :
+                    PdfReportUtils.getImageReportStoragePath(savedWorkOrder.getImage()));
         }};
         thymeleafContext.setVariables(variables);
 
         String reportHtml = thymeleafTemplateEngine.process("work-order-report.html", thymeleafContext);
 
-        ConverterProperties converterProperties = new ConverterProperties()
-                .setTagWorkerFactory(new ITagWorkerFactory() {
-                    private final DefaultTagWorkerFactory defaultFactory = new DefaultTagWorkerFactory();
+        String reportHtmlTransformed = variables.get("dir") == "rtl" ?
+                TextDirectionUtils.transformHtmlText(reportHtml) : reportHtml;
 
-                    @Override
-                    public ITagWorker getTagWorker(IElementNode tag, ProcessorContext context) {
-                        try {
-                            return defaultFactory.getTagWorker(tag, context);
-                        } catch (Exception e) {
-                            log.warn("Failed to create tag worker for <{}>: {}", tag.name(), e.getMessage());
-                            return null;
-                        }
-                    }
-                });
-        ByteArrayOutputStream target = new ByteArrayOutputStream();
-        HtmlConverter.convertToPdf(reportHtml, target, converterProperties);
-        return target.toByteArray();
+        HtmlConverter.convertToPdf(reportHtmlTransformed, outputStream,
+                PdfReportUtils.createReportConverterProperties(storageService::download));
     }
 
+    @Deprecated
+    public byte[] generatePdfBytes(WorkOrder savedWorkOrder, User user, ReportConfig config) {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        generatePdfStream(savedWorkOrder, user, config, baos);
+        return baos.toByteArray();
+    }
+
+    @Deprecated
     public String generateReport(Long id, User user, ReportConfig config) {
         Optional<WorkOrder> optionalWorkOrder = findById(id);
         if (optionalWorkOrder.isPresent()) {
@@ -1105,7 +1164,7 @@ public class WorkOrderService {
         String subject = messageSource.getMessage("workOrderReportSubject",
                 null, locale);
 
-        String customMessage = request.getMessage() != null ? request.getMessage() : "";
+        String customMessage = request.getMessage() != null ? Sanitizer.cleanText(request.getMessage()) : "";
         String messageBody = messageSource.getMessage("workOrderReportBody",
                 new Object[]{user.getFullName(), customMessage, savedWorkOrder.getTitle()},
                 locale);
@@ -1131,6 +1190,21 @@ public class WorkOrderService {
         );
     }
 
+    private Specification<WorkOrder> buildDateRangeSpec(Date start, Date end) {
+        return (root, query, cb) -> {
+            Predicate estimatedStartInRange = cb.and(
+                    cb.greaterThanOrEqualTo(root.get("estimatedStartDate"), start),
+                    cb.lessThanOrEqualTo(root.get("estimatedStartDate"), end)
+            );
+            Predicate dueDateInRange = cb.and(
+                    cb.isNull(root.get("estimatedStartDate")),
+                    cb.greaterThanOrEqualTo(root.get("dueDate"), start),
+                    cb.lessThanOrEqualTo(root.get("dueDate"), end)
+            );
+            return cb.or(estimatedStartInRange, dueDateInRange);
+        };
+    }
+
     public Collection<CalendarEvent<WorkOrderBaseMiniDTO>> getEvents(@Valid DateRange dateRange, Long companyId,
                                                                      User user) {
         if (user.getRole().getViewPermissions().contains(PermissionEntity.WORK_ORDERS)) {
@@ -1149,17 +1223,67 @@ public class WorkOrderService {
 
                 List<CalendarEvent<WorkOrderBaseMiniDTO>> result = new ArrayList<>();
                 for (Long compId : companyIds) {
-                    result.addAll(preventiveMaintenanceService.getEvents(dateRange.getEnd(), compId).stream()
+                    SearchCriteria pmSearchCriteria = new SearchCriteria();
+                    pmSearchCriteria.getFilterFields().add(FilterField.builder()
+                            .field("company")
+                            .value(compId)
+                            .operation("eq")
+                            .values(new ArrayList<>()).build());
+                    pmSearchCriteria.getFilterFields().add(FilterField.builder()
+                            .field("createdAt")
+                            .operation("le")
+                            .value(dateRange.getEnd())
+                            .values(new ArrayList<>()).build());
+                    if (dateRange.getFilterFields() != null) {
+                        Set<String> pmFields = Set.of(
+                                "dueDate", "priority", "estimatedDuration", "estimatedStartDate",
+                                "description", "title", "requiredSignature", "image",
+                                "category", "location", "team", "primaryUser",
+                                "assignedTo", "customers", "files", "asset",
+                                "company", "createdBy", "createdAt", "updatedAt"
+                        );
+                        dateRange.getFilterFields().stream()
+                                .filter(f -> pmFields.contains(f.getField()))
+                                .forEach(pmSearchCriteria.getFilterFields()::add);
+                    }
+                    result.addAll(preventiveMaintenanceService.getEventsByCriteria(pmSearchCriteria).stream()
                             .filter(calendarEvent -> calendarEvent.getDate().after(new Date()))
                             .filter(calendarEvent -> canViewWorkOrderBase(user, calendarEvent.getEvent()))
                             .map(calendarEvent -> new CalendarEvent<>(calendarEvent.getType(),
                                     preventiveMaintenanceMapper.toBaseMiniDto(calendarEvent.getEvent()),
-                                    calendarEvent.getDate()))
+                                    calendarEvent.getDate(),
+                                    calendarEvent.getEndDate()))
                             .toList());
-                    result.addAll(findByDueDateBetweenAndCompany(dateRange.getStart(),
-                            dateRange.getEnd(),
-                            compId).stream().filter(workOrder -> canViewWorkOrderBase(user, workOrder)).map(workOrderMapper::toBaseMiniDto).map(workOrderMiniDTO -> new CalendarEvent<>("WORK_ORDER",
-                            workOrderMiniDTO, workOrderMiniDTO.getDueDate())).toList());
+
+                    SearchCriteria woSearchCriteria = new SearchCriteria();
+                    if (dateRange.getFilterFields() != null) {
+                        woSearchCriteria.getFilterFields().addAll(dateRange.getFilterFields());
+                    }
+                    woSearchCriteria = getSearchCriteria(user, woSearchCriteria);
+                    SpecificationBuilder<WorkOrder> builder = new SpecificationBuilder<>();
+                    woSearchCriteria.getFilterFields().forEach(builder::with);
+                    Specification<WorkOrder> spec = builder.build();
+                    Specification<WorkOrder> dateSpec = buildDateRangeSpec(dateRange.getStart(), dateRange.getEnd());
+                    spec = spec != null ? spec.and(dateSpec) : dateSpec;
+                    workOrderRepository.findAll(spec).stream()
+                            .filter(workOrder -> canViewWorkOrderBase(user, workOrder))
+                            .map(workOrder -> {
+                                WorkOrderBaseMiniDTO miniDto = workOrderMapper.toBaseMiniDto(workOrder);
+                                long durationMillis = workOrder.getEstimatedDuration() > 0
+                                        ? (long) (workOrder.getEstimatedDuration() * 3600_000)
+                                        : 3600_000L;
+                                Date eventDate;
+                                Date eventEndDate;
+                                if (workOrder.getEstimatedStartDate() != null) {
+                                    eventDate = workOrder.getEstimatedStartDate();
+                                    eventEndDate = new Date(eventDate.getTime() + durationMillis);
+                                } else {
+                                    eventEndDate = workOrder.getDueDate();
+                                    eventDate = new Date(eventEndDate.getTime() - durationMillis);
+                                }
+                                return new CalendarEvent<>("WORK_ORDER", miniDto, eventDate, eventEndDate);
+                            })
+                            .forEach(result::add);
                 }
                 return result;
             });
@@ -1180,6 +1304,12 @@ public class WorkOrderService {
             WorkOrder savedWorkOrder = optionalWorkOrder.get();
             if (!savedWorkOrder.canBeEditedBy(user))
                 throw new CustomException("Access denied", HttpStatus.FORBIDDEN);
+            List<File> existingFiles = fileRepository.findByIdIn(files.stream().map(File::getId).toList());
+            existingFiles.forEach(file -> {
+                if (!file.canBeViewedBy(user)) {
+                    throw new CustomException("Access denied", HttpStatus.FORBIDDEN);
+                }
+            });
             savedWorkOrder.getFiles().addAll(files);
             save(savedWorkOrder);
             return savedWorkOrder.getFiles();

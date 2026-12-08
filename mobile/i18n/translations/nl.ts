@@ -187,6 +187,8 @@ const locale = {
   no_account_yet: 'Heeft u nog geen account?',
   signup_here: 'Registreer hier',
   wrong_credentials: 'Onjuiste inloggegevens opgegeven',
+  server_not_reachable:
+    'De backend-server is niet bereikbaar. U kunt wachten tot deze is gestart en het opnieuw proberen.',
   lost_password: 'Wachtwoord vergeten?',
   link_wo: 'Werkorders koppelen',
   link_wo_description: 'Maak relaties tussen werkorders',
@@ -1010,7 +1012,7 @@ const locale = {
   po_emails: 'E-mails voor inkooporders',
   required_job_title: 'Het veld functietitel is verplicht',
   required_old_password: 'Geef het huidige wachtwoord op.',
-  invalid_password: 'Wachtwoord is te kort - minimaal 8 tekens.',
+  invalid_password: 'Wachtwoord is te kort - minimaal 12 tekens.',
   required_new_password: 'Geen wachtwoord opgegeven.',
   passwords_must_match: 'Wachtwoorden moeten overeenkomen',
   password_change_success: 'Wachtwoord succesvol gewijzigd',
@@ -1028,6 +1030,7 @@ const locale = {
   account_deleted: 'Account succesvol verwijderd',
   account_delete_error: 'Fout bij het verwijderen van account',
   confirm_delete_account: 'Account verwijderen',
+  delete_account_email_confirmation: 'Controleer uw e-mails om de verwijdering van het account te bevestigen',
   notification_settings: 'Meldingsinstellingen',
   notification_settings_description:
     'Beheer details met betrekking tot uw meldingen',
@@ -1503,6 +1506,7 @@ const locale = {
   reset: 'Resetten',
   operation_success: 'De bewerking is gelukt',
   edit_reading: 'Meetwaarde bewerken',
-  are_you_sure_delete_reading: 'Weet u zeker dat u deze meetwaarde wilt verwijderen?'
+  are_you_sure_delete_reading: 'Weet u zeker dat u deze meetwaarde wilt verwijderen?',
+  conflict_retry: 'De bron is gewijzigd door een ander verzoek. Probeer het over 5 seconden opnieuw.'
 };
 export default locale;

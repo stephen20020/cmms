@@ -1,5 +1,6 @@
 package com.grash.service;
 
+import com.grash.advancedsearch.FilterField;
 import com.grash.advancedsearch.SearchCriteria;
 import com.grash.advancedsearch.SpecificationBuilder;
 import com.grash.dto.CalendarEvent;
@@ -7,16 +8,19 @@ import com.grash.dto.PreventiveMaintenancePatchDTO;
 import com.grash.dto.PreventiveMaintenancePostDTO;
 import com.grash.dto.PreventiveMaintenanceShowDTO;
 import com.grash.dto.cutomField.CustomFieldValuePostDTO;
+import com.grash.dto.imports.ImportIssue;
 import com.grash.dto.imports.PreventiveMaintenanceImportDTO;
 import com.grash.dto.workOrder.WorkOrderPostDTO;
 import com.grash.dto.license.LicenseEntitlement;
 import com.grash.exception.CustomException;
+import com.grash.exception.ImportValidationException;
 import com.grash.mapper.PreventiveMaintenanceMapper;
 import com.grash.model.*;
 import com.grash.model.enums.*;
 
 import com.grash.repository.PreventiveMaintenanceRepository;
 import com.grash.utils.Helper;
+import com.grash.utils.Sanitizer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.Scheduler;
@@ -27,15 +31,20 @@ import org.quartz.spi.OperableTrigger;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.JoinType;
+
+import java.util.concurrent.TimeUnit;
 
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static com.grash.utils.Consts.usageBasedFreeLimits;
@@ -63,6 +72,9 @@ public class PreventiveMaintenanceService {
 
     @Transactional
     public PreventiveMaintenance create(PreventiveMaintenancePostDTO preventiveMaintenancePost, User user) {
+        if (!user.getRole().getCreatePermissions().contains(PermissionEntity.PREVENTIVE_MAINTENANCES)) {
+            throw new CustomException("Access Denied", HttpStatus.FORBIDDEN);
+        }
         PreventiveMaintenance preventiveMaintenance = preventiveMaintenanceMapper.toModel(preventiveMaintenancePost);
         if (!user.getCompany().getSubscription().getSubscriptionPlan().getFeatures().contains(PlanFeatures.PREVENTIVE_MAINTENANCE)) {
             throw new CustomException("Preventive maintenance feature is not enabled for this subscription plan.",
@@ -76,32 +88,52 @@ public class PreventiveMaintenanceService {
         if (!preventiveMaintenancePost.getCustomFields().isEmpty()) {
             setPMCustomFields(preventiveMaintenance, preventiveMaintenancePost.getCustomFields(), company);
         }
+        Sanitizer.sanitizePreventiveMaintenance(preventiveMaintenance);
         PreventiveMaintenance savedPM = preventiveMaintenanceRepository.saveAndFlush(preventiveMaintenance);
         em.refresh(savedPM);
+
+        Schedule schedule = savedPM.getSchedule();
+        schedule.setDaysOfWeek(preventiveMaintenancePost.getDaysOfWeek());
+        schedule.setRecurrenceBasedOn(preventiveMaintenancePost.getRecurrenceBasedOn());
+        schedule.setRecurrenceType(preventiveMaintenancePost.getRecurrenceType());
+        schedule.setEndsOn(preventiveMaintenancePost.getEndsOn());
+        schedule.setStartsOn(preventiveMaintenancePost.getStartsOn() != null ?
+                preventiveMaintenancePost.getStartsOn() : new Date());
+        schedule.setFrequency(preventiveMaintenancePost.getFrequency());
+        schedule.setDueDateDelay(preventiveMaintenancePost.getDueDateDelay());
+        Schedule savedSchedule = scheduleService.save(schedule);
+        em.refresh(savedSchedule);
+        em.refresh(savedPM);
+        scheduleService.scheduleWorkOrder(savedSchedule);
         return savedPM;
     }
 
     @Transactional
-    public PreventiveMaintenance update(Long id, PreventiveMaintenancePatchDTO preventiveMaintenance, User user) {
-        if (!user.getCompany().getSubscription().getSubscriptionPlan().getFeatures().contains(PlanFeatures.PREVENTIVE_MAINTENANCE)) {
-            throw new CustomException("Preventive maintenance feature is not enabled for this subscription plan.",
-                    HttpStatus.FORBIDDEN);
-        }
-        if (preventiveMaintenanceRepository.existsById(id)) {
-            PreventiveMaintenance savedPreventiveMaintenance = preventiveMaintenanceRepository.findById(id).get();
-            if (!preventiveMaintenance.getCustomFields().isEmpty()) {
-                setPMCustomFields(savedPreventiveMaintenance, preventiveMaintenance.getCustomFields(),
-                        user.getCompany());
-            }
-            PreventiveMaintenance pmToSave =
-                    preventiveMaintenanceMapper.updatePreventiveMaintenance(savedPreventiveMaintenance,
-                            preventiveMaintenance);
-            pmToSave.getSchedule().setDisabled(false);
-            PreventiveMaintenance updatedPM =
-                    preventiveMaintenanceRepository.saveAndFlush(pmToSave);
-            em.refresh(updatedPM);
-            return updatedPM;
-        } else throw new CustomException("Not found", HttpStatus.NOT_FOUND);
+    public PreventiveMaintenance patch(Long id, PreventiveMaintenancePatchDTO preventiveMaintenance, User user) {
+        Optional<PreventiveMaintenance> optionalPreventiveMaintenance = preventiveMaintenanceRepository.findById(id);
+        if (optionalPreventiveMaintenance.isPresent()) {
+            PreventiveMaintenance savedPreventiveMaintenance = optionalPreventiveMaintenance.get();
+            if (savedPreventiveMaintenance.canBeEditedBy(user)) {
+                if (!user.getCompany().getSubscription().getSubscriptionPlan().getFeatures().contains(PlanFeatures.PREVENTIVE_MAINTENANCE)) {
+                    throw new CustomException("Preventive maintenance feature is not enabled for this subscription " +
+                            "plan.",
+                            HttpStatus.FORBIDDEN);
+                }
+                PreventiveMaintenance pmToSave =
+                        preventiveMaintenanceMapper.updatePreventiveMaintenance(savedPreventiveMaintenance,
+                                preventiveMaintenance);
+                if (!preventiveMaintenance.getCustomFields().isEmpty()) {
+                    setPMCustomFields(savedPreventiveMaintenance, preventiveMaintenance.getCustomFields(),
+                            user.getCompany());
+                }
+                Sanitizer.sanitizePreventiveMaintenance(pmToSave);
+                pmToSave.getSchedule().setDisabled(false);
+                PreventiveMaintenance updatedPM =
+                        preventiveMaintenanceRepository.saveAndFlush(pmToSave);
+                em.refresh(updatedPM);
+                return updatedPM;
+            } else throw new CustomException("Access Denied", HttpStatus.FORBIDDEN);
+        } else throw new CustomException("PreventiveMaintenance not found", HttpStatus.NOT_FOUND);
     }
 
     @Transactional
@@ -130,6 +162,28 @@ public class PreventiveMaintenanceService {
         return savedWorkOrder;
     }
 
+    @Transactional
+    public WorkOrder triggerWorkOrder(Long id, User user) {
+        if (!(user.getRole().getCreatePermissions().contains(PermissionEntity.WORK_ORDERS))) {
+            throw new CustomException("Access Denied", HttpStatus.FORBIDDEN);
+        }
+        PreventiveMaintenance preventiveMaintenance = findById(id)
+                .orElseThrow(() -> new CustomException("PreventiveMaintenance not found", HttpStatus.NOT_FOUND));
+        checkAccessToPreventiveMaintenance(user, preventiveMaintenance);
+        return createWorkOrderFromPreventiveMaintenance(preventiveMaintenance);
+    }
+
+    public List<WorkOrder> getRecentWorkOrders(Long id, User user) {
+        checkAccessToPreventiveMaintenance(user, findByIdAndCompany(id, user.getCompany().getId()).get());
+        return workOrderService.findLastByPM(id, 10).stream().collect(Collectors.toList());
+    }
+
+    private void checkAccessToPreventiveMaintenance(User user, PreventiveMaintenance preventiveMaintenance) {
+        if (!preventiveMaintenance.canBeViewedBy(user)) {
+            throw new CustomException("Access Denied", HttpStatus.FORBIDDEN);
+        }
+    }
+
     private void setPMCustomFields(PreventiveMaintenance preventiveMaintenance,
                                    List<CustomFieldValuePostDTO> customFieldValuePostDTOS,
                                    Company company) {
@@ -147,12 +201,29 @@ public class PreventiveMaintenanceService {
         return preventiveMaintenanceRepository.findAll();
     }
 
-    public void delete(Long id) {
-        preventiveMaintenanceRepository.deleteById(id);
+    @Transactional
+    public void deleteByIdAndUser(Long id, User user) {
+        Optional<PreventiveMaintenance> optionalPreventiveMaintenance = preventiveMaintenanceRepository.findById(id);
+        if (optionalPreventiveMaintenance.isPresent()) {
+            PreventiveMaintenance savedPreventiveMaintenance = optionalPreventiveMaintenance.get();
+            if (savedPreventiveMaintenance.canBeDeletedBy(user)) {
+                scheduleService.stopScheduleJobs(savedPreventiveMaintenance.getSchedule().getId());
+                preventiveMaintenanceRepository.deleteById(id);
+            } else throw new CustomException("Access Denied", HttpStatus.FORBIDDEN);
+        } else throw new CustomException("PreventiveMaintenance not found", HttpStatus.NOT_FOUND);
     }
 
     public Optional<PreventiveMaintenance> findById(Long id) {
         return preventiveMaintenanceRepository.findById(id);
+    }
+
+    public PreventiveMaintenance getById(Long id, User user) {
+        Optional<PreventiveMaintenance> optionalPreventiveMaintenance = preventiveMaintenanceRepository.findById(id);
+        if (optionalPreventiveMaintenance.isPresent()) {
+            PreventiveMaintenance savedPreventiveMaintenance = optionalPreventiveMaintenance.get();
+            checkAccessToPreventiveMaintenance(user, savedPreventiveMaintenance);
+            return savedPreventiveMaintenance;
+        } else throw new CustomException("Not found", HttpStatus.NOT_FOUND);
     }
 
     public Collection<PreventiveMaintenance> findByCompany(Long id) {
@@ -173,31 +244,74 @@ public class PreventiveMaintenanceService {
 
     }
 
-    public Page<PreventiveMaintenanceShowDTO> findBySearchCriteria(SearchCriteria searchCriteria) {
+    public Page<PreventiveMaintenance> findBySearchCriteriaWithEntityGraph(SearchCriteria searchCriteria) {
         SpecificationBuilder<PreventiveMaintenance> builder = new SpecificationBuilder<>();
         searchCriteria.getFilterFields().forEach(builder::with);
         Pageable page = PageRequest.of(searchCriteria.getPageNum(), searchCriteria.getPageSize(),
                 searchCriteria.getDirection(), searchCriteria.getSortField());
-        return preventiveMaintenanceRepository.findAll(builder.build(), page).map(preventiveMaintenanceMapper::toShowDto);
+        Specification<PreventiveMaintenance> baseSpec = builder.build();
+        Specification<PreventiveMaintenance> fetchSpec = (root, query, criteriaBuilder) -> {
+            if (query.getResultType() != Long.class && query.getResultType() != long.class) {
+                root.fetch(PreventiveMaintenance_.asset, JoinType.LEFT);
+                root.fetch(PreventiveMaintenance_.location, JoinType.LEFT);
+                root.fetch(PreventiveMaintenance_.category, JoinType.LEFT);
+                root.fetch(PreventiveMaintenance_.primaryUser, JoinType.LEFT);
+                root.fetch(PreventiveMaintenance_.team, JoinType.LEFT);
+                root.fetch(PreventiveMaintenance_.image, JoinType.LEFT);
+                root.fetch(PreventiveMaintenance_.schedule, JoinType.LEFT);
+            }
+            return baseSpec == null ? null : baseSpec.toPredicate(root, query, criteriaBuilder);
+        };
+        return preventiveMaintenanceRepository.findAll(fetchSpec, page);
     }
 
-    public boolean isPreventiveMaintenanceInCompany(PreventiveMaintenance preventiveMaintenance, long companyId,
-                                                    boolean optional) {
-        if (optional) {
-            Optional<PreventiveMaintenance> optionalPreventiveMaintenance = preventiveMaintenance == null ?
-                    Optional.empty() : findById(preventiveMaintenance.getId());
-            return preventiveMaintenance == null || (optionalPreventiveMaintenance.isPresent() && optionalPreventiveMaintenance.get().getCompany().getId().equals(companyId));
-        } else {
-            Optional<PreventiveMaintenance> optionalPreventiveMaintenance = findById(preventiveMaintenance.getId());
-            return optionalPreventiveMaintenance.isPresent() && optionalPreventiveMaintenance.get().getCompany().getId().equals(companyId);
+    public SearchCriteria getSearchCriteria(User user, SearchCriteria searchCriteria) {
+        if (user.getRole().getRoleType().equals(RoleType.ROLE_CLIENT)) {
+            if (user.getRole().getViewPermissions().contains(PermissionEntity.PREVENTIVE_MAINTENANCES)) {
+                if (!user.getSuperAccountRelations().isEmpty()) {
+                    List<Long> childCompanyIds = user.getSuperAccountRelations().stream()
+                            .map(rel -> rel.getChildUser().getCompany().getId())
+                            .distinct()
+                            .toList();
+                    searchCriteria.getFilterFields().add(FilterField.builder()
+                            .field("company")
+                            .operation("inm")
+                            .joinType(JoinType.LEFT)
+                            .value("")
+                            .values(new ArrayList<>(childCompanyIds))
+                            .build());
+                } else {
+                    searchCriteria.filterCompany(user);
+                }
+            } else throw new CustomException("Access Denied", HttpStatus.FORBIDDEN);
         }
+        return searchCriteria;
     }
 
     public List<CalendarEvent<PreventiveMaintenance>> getEvents(Date end, Long companyId) {
         if (!licenseService.hasEntitlement(LicenseEntitlement.PM_CALENDAR))
             return Collections.emptyList();
+        SearchCriteria searchCriteria = new SearchCriteria();
+        searchCriteria.getFilterFields().add(FilterField.builder()
+                .field("company")
+                .value(companyId)
+                .operation("eq")
+                .values(new ArrayList<>()).build());
+        searchCriteria.getFilterFields().add(FilterField.builder()
+                .field("createdAt")
+                .operation("le")
+                .value(end)
+                .values(new ArrayList<>()).build());
+        return getEventsByCriteria(searchCriteria);
+    }
+
+    public List<CalendarEvent<PreventiveMaintenance>> getEventsByCriteria(SearchCriteria searchCriteria) {
+        if (!licenseService.hasEntitlement(LicenseEntitlement.PM_CALENDAR))
+            return Collections.emptyList();
+        SpecificationBuilder<PreventiveMaintenance> builder = new SpecificationBuilder<>();
+        searchCriteria.getFilterFields().forEach(builder::with);
         List<PreventiveMaintenance> preventiveMaintenances =
-                preventiveMaintenanceRepository.findByCreatedAtBeforeAndCompany_Id(end, companyId);
+                preventiveMaintenanceRepository.findAll(builder.build());
         List<CalendarEvent<PreventiveMaintenance>> result = new ArrayList<>();
 
         for (PreventiveMaintenance preventiveMaintenance : preventiveMaintenances) {
@@ -229,7 +343,7 @@ public class PreventiveMaintenanceService {
 
                     // Compute fire times
                     Date fireTime = operableTrigger.getFireTimeAfter(startTime);
-                    while (fireTime != null && (fireTime.before(end) || fireTime.equals(end))) {
+                    while (fireTime != null) {
                         if (shouldFireOnDate(schedule, fireTime)) {
                             fireTimes.add(fireTime);
                         }
@@ -245,7 +359,21 @@ public class PreventiveMaintenanceService {
 
                 // Convert fire times to calendar events
                 result.addAll(fireTimes.stream()
-                        .map(date -> new CalendarEvent<>("PREVENTIVE_MAINTENANCE", preventiveMaintenance, date))
+                        .map(fireTime -> {
+                            long durationMillis = preventiveMaintenance.getEstimatedDuration() > 0
+                                    ? (long) (preventiveMaintenance.getEstimatedDuration() * 3600_000)
+                                    : 3600_000L;
+                            Date eventDate;
+                            Date endDate = fireTime;
+                            if (schedule.getDueDateDelay() != null) {
+                                endDate =
+                                        new Date(fireTime.getTime() + TimeUnit.DAYS.toMillis(schedule.getDueDateDelay()));
+                            }
+                            eventDate = new Date(endDate.getTime() - durationMillis);
+
+                            return new CalendarEvent<>("PREVENTIVE_MAINTENANCE", preventiveMaintenance, eventDate,
+                                    endDate);
+                        })
                         .toList());
 
             } catch (SchedulerException e) {
@@ -287,8 +415,8 @@ public class PreventiveMaintenanceService {
         return preventiveMaintenanceRepository.findByIdInAndCompany_Id(ids, companyId);
     }
 
-    public void importPreventiveMaintenance(PreventiveMaintenance preventiveMaintenance,
-                                            PreventiveMaintenanceImportDTO pmImportDTO, Company company) {
+    public void populateImportFields(PreventiveMaintenance preventiveMaintenance,
+                                      PreventiveMaintenanceImportDTO pmImportDTO, Company company, int row) {
         checkUsageBasedLimit(company);
         Helper.populateWorkOrderBaseFromImportDTO(preventiveMaintenance, pmImportDTO, company, locationService,
                 teamService, userService, assetService, workOrderCategoryService);
@@ -301,15 +429,30 @@ public class PreventiveMaintenanceService {
         schedule.setDueDateDelay(pmImportDTO.getDueDateDelay() == null ? null :
                 pmImportDTO.getDueDateDelay().intValue());
         schedule.setEndsOn(Helper.getDateFromExcelDate(pmImportDTO.getEndsOn()));
-        schedule.setRecurrenceType(RecurrenceType.valueOf(pmImportDTO.getRecurrenceType().toUpperCase()));
-        schedule.setRecurrenceBasedOn(RecurrenceBasedOn.valueOf(pmImportDTO.getRecurrenceBasedOn().trim().replaceAll(
-                "\\s+", "_").toUpperCase()));
-        schedule.setDaysOfWeek(pmImportDTO.getDaysOfWeek().stream().map(this::getDayOfWeekNumber).collect(Collectors.toList()));
+        schedule.setRecurrenceType(parseScheduleValue(row, "recurrenceType", () ->
+                RecurrenceType.valueOf(pmImportDTO.getRecurrenceType().toUpperCase(Locale.ROOT))));
+        schedule.setRecurrenceBasedOn(parseScheduleValue(row, "recurrenceBasedOn", () ->
+                RecurrenceBasedOn.valueOf(pmImportDTO.getRecurrenceBasedOn().trim().replaceAll("\\s+", "_")
+                        .toUpperCase(Locale.ROOT))));
+        schedule.setDaysOfWeek(parseScheduleValue(row, "daysOfWeek", () ->
+                pmImportDTO.getDaysOfWeek().stream().map(this::getDayOfWeekNumber).collect(Collectors.toList())));
 
         preventiveMaintenance.setCustomId("PM" + String.format("%06d",
                 customSequenceService.getNextPreventiveMaintenanceSequence(company)));
+        Sanitizer.sanitizePreventiveMaintenance(preventiveMaintenance);
+    }
 
-        PreventiveMaintenance savedPM = preventiveMaintenanceRepository.save(preventiveMaintenance);
+    private static <T> T parseScheduleValue(int row, String field, Supplier<T> parser) {
+        try {
+            return parser.get();
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new ImportValidationException(List.of(new ImportIssue(row, null, field, null,
+                    "Use one of the values shown in the import template.", "template_value", null)));
+        }
+    }
+
+    public void saveImported(PreventiveMaintenance preventiveMaintenance) {
+        PreventiveMaintenance savedPM = preventiveMaintenanceRepository.saveAndFlush(preventiveMaintenance);
         scheduleService.reScheduleWorkOrder(savedPM.getSchedule());
     }
 

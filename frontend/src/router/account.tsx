@@ -12,11 +12,12 @@ const Loader = (Component) => (props) =>
 
 // Account
 
+const AccountDeleted = Loader(
+  lazy(() => import('../content/pages/Account/Deleted'))
+);
+
 const LoginCover = Loader(
   lazy(() => import('../content/pages/Auth/Login/Cover'))
-);
-const LoginBasic = Loader(
-  lazy(() => import('../content/pages/Auth/Login/Basic'))
 );
 
 const RegisterCover = Loader(
@@ -34,6 +35,10 @@ const OauthSuccess = Loader(
 );
 
 const accountRoutes = [
+  {
+    path: 'deleted',
+    element: <AccountDeleted />
+  },
   {
     path: 'login',
     element: (

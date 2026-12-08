@@ -4,7 +4,12 @@ import type { AppThunk } from 'src/store';
 import WorkOrder from '../models/owns/workOrder';
 import api from '../utils/api';
 import { Task } from '../models/owns/tasks';
-import { getInitialPage, Page, SearchCriteria } from '../models/owns/page';
+import {
+  FilterField,
+  getInitialPage,
+  Page,
+  SearchCriteria
+} from '../models/owns/page';
 import {
   WorkOrderBase,
   WorkOrderBaseMiniDTO
@@ -20,7 +25,8 @@ const basePath = 'work-orders';
 
 export interface CalendarEvent<T extends WorkOrderBase> {
   type: string;
-  date: Date;
+  date: string;
+  endDate: string;
   event: T;
 }
 
@@ -195,11 +201,30 @@ const slice = createSlice({
     ) {
       const { count } = action.payload;
       state.urgentCount = count;
+    },
+    incrementUrgentCount(state: WorkOrderState) {
+      state.urgentCount += 1;
+    },
+    decrementUrgentCount(state: WorkOrderState) {
+      state.urgentCount = Math.max(0, state.urgentCount - 1);
     }
   }
 });
 
 export const reducer = slice.reducer;
+
+const isUrgent = (
+  workOrder: { dueDate?: string; status?: string } | null
+): boolean => {
+  if (!workOrder?.dueDate || workOrder.status === 'COMPLETE') return false;
+  return (
+    new Date(workOrder.dueDate).getTime() <= Date.now() + 2 * 24 * 3600 * 1000
+  );
+};
+
+const findWorkOrder = (all: WorkOrderState, id: number): WorkOrder | null =>
+  all.workOrders.content.find((workOrder) => workOrder.id === id) ??
+  (all.singleWorkOrder?.id === id ? all.singleWorkOrder : null);
 
 export const getWorkOrders =
   (criteria: SearchCriteria): AppThunk =>
@@ -232,16 +257,16 @@ export const getWorkOrdersMini =
 export const getSingleWorkOrder =
   (id: number): AppThunk =>
   async (dispatch) => {
-    dispatch(slice.actions.setLoadingGet({ loading: true }));
     const workOrder = await api.get<WorkOrder>(`${basePath}/${id}`);
     dispatch(slice.actions.getSingleWorkOrder({ workOrder }));
-    dispatch(slice.actions.setLoadingGet({ loading: false }));
   };
 export const addWorkOrder =
   (workOrder): AppThunk =>
   async (dispatch) => {
     const workOrderResponse = await api.post<WorkOrder>(basePath, workOrder);
     dispatch(slice.actions.addWorkOrder({ workOrder: workOrderResponse }));
+    if (isUrgent(workOrderResponse))
+      dispatch(slice.actions.incrementUrgentCount());
     if (
       (!workOrderResponse.primaryUser &&
         workOrderResponse.assignedTo.length === 0) ||
@@ -271,12 +296,19 @@ export const addWorkOrder =
   };
 export const editWorkOrder =
   (id: number, workOrder): AppThunk =>
-  async (dispatch) => {
+  async (dispatch, getState) => {
+    const oldWorkOrder = findWorkOrder(getState().workOrders, id);
     const workOrderResponse = await api.patch<WorkOrder>(
       `${basePath}/${id}`,
       workOrder
     );
     dispatch(slice.actions.editWorkOrder({ workOrder: workOrderResponse }));
+    const wasUrgent = isUrgent(oldWorkOrder);
+    const isNowUrgent = isUrgent(workOrderResponse);
+    if (wasUrgent && !isNowUrgent)
+      dispatch(slice.actions.decrementUrgentCount());
+    else if (!wasUrgent && isNowUrgent)
+      dispatch(slice.actions.incrementUrgentCount());
     if (workOrder.archived) dispatch(slice.actions.deleteWorkOrder({ id }));
   };
 export const addFilesToWorkOrder =
@@ -303,22 +335,31 @@ export const changeWorkOrderStatus =
     id: number,
     body: { status: string; feedback?: string; signature?: string }
   ): AppThunk =>
-  async (dispatch) => {
+  async (dispatch, getState) => {
+    const oldWorkOrder = findWorkOrder(getState().workOrders, id);
     const workOrderResponse = await api.patch<WorkOrder>(
       `${basePath}/${id}/change-status`,
       body
     );
     dispatch(slice.actions.editWorkOrder({ workOrder: workOrderResponse }));
+    const wasUrgent = isUrgent(oldWorkOrder);
+    const isNowUrgent = isUrgent(workOrderResponse);
+    if (wasUrgent && !isNowUrgent)
+      dispatch(slice.actions.decrementUrgentCount());
+    else if (!wasUrgent && isNowUrgent)
+      dispatch(slice.actions.incrementUrgentCount());
   };
 export const deleteWorkOrder =
   (id: number): AppThunk =>
-  async (dispatch) => {
+  async (dispatch, getState) => {
+    const wasUrgent = isUrgent(findWorkOrder(getState().workOrders, id));
     const workOrderResponse = await api.deletes<{ success: boolean }>(
       `${basePath}/${id}`
     );
     const { success } = workOrderResponse;
     if (success) {
       dispatch(slice.actions.deleteWorkOrder({ id }));
+      if (wasUrgent) dispatch(slice.actions.decrementUrgentCount());
     }
   };
 
@@ -367,13 +408,24 @@ export interface WorkOrderSendReportDTO {
 
 export const getPDFReport =
   (id: number, config?: ReportConfig): AppThunk =>
-  async (dispatch): Promise<string> => {
-    const response = await api.post<{ success: boolean; message: string }>(
-      `${basePath}/report/${id}`,
-      config
+  async (dispatch): Promise<void> => {
+    const response = await api.post<Response>(
+      `${basePath}/report/${id}/stream`,
+      config,
+      { raw: true }
     );
-    const { message } = response;
-    return message;
+    const blob = await response.blob();
+    const disposition = response.headers.get('Content-Disposition') ?? '';
+    const match = disposition.match(/filename="?([^";\n]+)"?/);
+    const filename = match ? match[1] : 'Work order report.pdf';
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
   };
 
 export const sendWorkOrderReport =
@@ -387,21 +439,30 @@ export const sendWorkOrderReport =
   };
 
 export const getWorkOrderEvents =
-  (start: Date, end: Date, companyId: number = null): AppThunk =>
+  (
+    start: Date,
+    end: Date,
+    companyId: number = null,
+    filterFields: FilterField[] = null
+  ): AppThunk =>
   async (dispatch) => {
     dispatch(slice.actions.setLoadingGet({ loading: true }));
-    const response = await api.post<
-      CalendarEvent<WorkOrder | PreventiveMaintenance>[]
-    >(`${basePath}/events?companyId=${companyId || ''}`, {
-      start,
-      end
-    });
-    dispatch(
-      slice.actions.getEvents({
-        events: response
-      })
-    );
-    dispatch(slice.actions.setLoadingGet({ loading: false }));
+    try {
+      const response = await api.post<
+        CalendarEvent<WorkOrder | PreventiveMaintenance>[]
+      >(`${basePath}/events?companyId=${companyId || ''}`, {
+        start,
+        end,
+        filterFields
+      });
+      dispatch(
+        slice.actions.getEvents({
+          events: response
+        })
+      );
+    } finally {
+      dispatch(slice.actions.setLoadingGet({ loading: false }));
+    }
   };
 export const getUrgentWorkOrdersCount = (): AppThunk => async (dispatch) => {
   const response = await api.get<{ success: boolean; message: string }>(

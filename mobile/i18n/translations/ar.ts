@@ -177,6 +177,8 @@ const locale = {
   no_account_yet: 'ليس لديك حساب حتى الآن؟',
   signup_here: 'سجل هنا',
   wrong_credentials: 'تم تقديم بيانات اعتماد خاطئة',
+  server_not_reachable:
+    'خادم الواجهة الخلفية غير قابل للوصول. يمكنك الانتظار حتى يعمل ثم المحاولة مرة أخرى.',
   lost_password: 'فقدت كلمة المرور ؟',
   link_wo: 'ربط أوامر العمل',
   link_wo_description: 'إنشاء علاقات بين أوامر العمل',
@@ -315,7 +317,7 @@ const locale = {
   starts_on: 'يبدأ في',
   ends_on: 'ينتهي في',
   frequency: 'تكرار',
-  every_frequency_days: 'كل {{تردد}} يوم',
+  every_frequency_days: 'كل {{frequency}} يوم',
   wo_details: 'تفاصيل أمر العمل',
   confirm_delete_file: 'هل أنت متأكد أنك تريد إزالة هذا الملف؟',
   wo_schedule_success: 'تم جدولة أمر العمل بنجاح',
@@ -961,7 +963,7 @@ const locale = {
   required_job_title: 'حقل عنوان الوظيفة مطلوب',
   required_old_password: 'يرجى تقديم كلمة المرور الحالية.',
   invalid_password:
-    'كلمة المرور قصيرة جدًا - يجب أن تتكون من 8 أحرف على الأقل.',
+    'كلمة المرور قصيرة جدًا - يجب أن تتكون من 12 أحرف على الأقل.',
   required_new_password: 'لم يتم توفير كلمة المرور.',
   passwords_must_match: 'يجب أن تتطابق كلمات المرور',
   password_change_success: 'تم تغيير كلمة المرور بنجاح',
@@ -978,6 +980,7 @@ const locale = {
   account_deleted: 'تم حذف الحساب بنجاح',
   account_delete_error: 'حدث خطأ أثناء حذف الحساب',
   confirm_delete_account: 'حذف الحساب',
+  delete_account_email_confirmation: 'يرجى التحقق من بريدك الإلكتروني لتأكيد حذف الحساب',
   notification_settings: 'إعدادات الإشعارات',
   notification_settings_description: 'إدارة التفاصيل المتعلقة بإشعاراتك',
   recent_activity: 'النشاط الأخير',
@@ -1272,7 +1275,7 @@ const locale = {
   home: 'بيت',
   user: 'مستخدم',
   start_work_order: 'بدء أمر العمل',
-  priority_label: '{{الأولوية}} الأولوية',
+  priority_label: '{{priority}} الأولوية',
   stop_work_order: 'إيقاف المؤقت',
   required_files_on_completion: 'الملفات مطلوبة عند إكمال أمر العمل',
   required_tasks_on_completion: 'يجب إكمال المهام',
@@ -1439,6 +1442,7 @@ const locale = {
   reset: 'إعادة تعيين',
   operation_success: 'تمت العملية بنجاح',
   edit_reading: 'تحرير القراءة',
-  are_you_sure_delete_reading: 'هل أنت متأكد من حذف هذه القراءة؟'
+  are_you_sure_delete_reading: 'هل أنت متأكد من حذف هذه القراءة؟',
+  conflict_retry: 'تم تعديل المورد بواسطة طلب آخر. يرجى المحاولة مرة أخرى بعد 5 ثوانٍ.'
 };
 export default locale;

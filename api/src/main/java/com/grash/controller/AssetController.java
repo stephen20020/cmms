@@ -7,14 +7,17 @@ import com.grash.dto.AssetPostDTO;
 import com.grash.dto.AssetShowDTO;
 import com.grash.dto.SuccessResponse;
 import com.grash.mapper.AssetMapper;
+import com.grash.model.Asset;
 import com.grash.model.User;
 import com.grash.security.CurrentUser;
 import com.grash.service.*;
+import com.grash.security.ClientIpResolver;
 import com.grash.utils.Helper;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -27,6 +30,7 @@ import jakarta.validation.Valid;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @RestController
@@ -38,13 +42,15 @@ public class AssetController {
     private final AssetService assetService;
     private final AssetMapper assetMapper;
     private final UserService userService;
+    private final ClientIpResolver clientIpResolver;
 
     @PostMapping("/search")
     @PreAuthorize("permitAll()")
     public ResponseEntity<Page<AssetShowDTO>> search(@Parameter(description = "Search criteria for filtering assets") @RequestBody SearchCriteria searchCriteria,
                                                      HttpServletRequest req) {
         User user = userService.whoami(req);
-        return ResponseEntity.ok(assetService.findBySearchCriteria(assetService.getSearchCriteria(user, searchCriteria)));
+        return ResponseEntity.ok(assetService.findBySearchCriteria(assetService.getSearchCriteria(user,
+                searchCriteria)));
     }
 
     @GetMapping("/nfc")
@@ -72,14 +78,20 @@ public class AssetController {
     @PreAuthorize("permitAll()")
     public Collection<AssetShowDTO> getByLocation(@PathVariable("id") Long id, HttpServletRequest req) {
         User user = userService.whoami(req);
-        return assetService.findByLocationAndUser(id, user).stream().map(asset -> assetMapper.toShowDto(asset, assetService)).collect(Collectors.toList());
+        Collection<Asset> assets = assetService.findByLocationAndUser(id, user);
+        Set<Long> parentIdsWithChildren = assetService.getParentIdsWithChildren(
+                assets.stream().map(Asset::getId).collect(Collectors.toList()));
+        return assets.stream().map(asset -> assetMapper.toShowDto(asset, parentIdsWithChildren)).collect(Collectors.toList());
     }
 
     @GetMapping("/part/{id}")
     @PreAuthorize("permitAll()")
     public Collection<AssetShowDTO> getByPart(@PathVariable("id") Long id, HttpServletRequest req) {
         User user = userService.whoami(req);
-        return assetService.findByPartAndUser(id, user).stream().map(asset -> assetMapper.toShowDto(asset, assetService)).collect(Collectors.toList());
+        Collection<Asset> assets = assetService.findByPartAndUser(id, user);
+        Set<Long> parentIdsWithChildren = assetService.getParentIdsWithChildren(
+                assets.stream().map(Asset::getId).collect(Collectors.toList()));
+        return assets.stream().map(asset -> assetMapper.toShowDto(asset, parentIdsWithChildren)).collect(Collectors.toList());
     }
 
     @GetMapping("/children/{id}")
@@ -88,7 +100,10 @@ public class AssetController {
     public List<AssetShowDTO> getChildrenById(@PathVariable("id") Long id,
                                               HttpServletRequest req) {
         User user = userService.whoami(req);
-        return assetService.findChildren(id, user, Pageable.unpaged()).stream().map(asset -> assetMapper.toShowDto(asset, assetService)).collect(Collectors.toList());
+        List<Asset> assets = assetService.findChildren(id, user, Pageable.unpaged());
+        Set<Long> parentIdsWithChildren = assetService.getParentIdsWithChildren(
+                assets.stream().map(Asset::getId).collect(Collectors.toList()));
+        return assets.stream().map(asset -> assetMapper.toShowDto(asset, parentIdsWithChildren)).collect(Collectors.toList());
     }
 
     @GetMapping("/children/{id}/paginated")
@@ -97,7 +112,17 @@ public class AssetController {
                                                        Pageable pageable,
                                                        HttpServletRequest req) {
         User user = userService.whoami(req);
-        return assetService.findChildrenPaginated(id, user, pageable).map(asset -> assetMapper.toShowDto(asset, assetService));
+        Page<Asset> assetPage =
+                assetService.findChildrenPaginated(id, user, pageable);
+        Set<Long> parentIdsWithChildren =
+                assetService.getParentIdsWithChildren(
+                        assetPage.getContent()
+                                .stream()
+                                .map(Asset::getId)
+                                .collect(Collectors.toList()));
+
+        return assetPage.map(asset ->
+                assetMapper.toShowDto(asset, parentIdsWithChildren));
     }
 
     @PostMapping("")
@@ -131,7 +156,7 @@ public class AssetController {
                                                           "assets by location ID. If not provided, returns all assets" +
                                                           " for the portal") Long locationId,
                                                   HttpServletRequest req) {
-        return assetService.findMiniPublic(portalUUID, locationId, Helper.extractClientIp(req)).stream().map(assetMapper::toMiniDto).collect(Collectors.toList());
+        return assetService.findMiniPublic(portalUUID, locationId, clientIpResolver.resolve(req)).stream().map(assetMapper::toMiniDto).collect(Collectors.toList());
     }
 
     @DeleteMapping("/{id}")

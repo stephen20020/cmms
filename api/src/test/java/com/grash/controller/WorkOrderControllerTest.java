@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -44,19 +44,19 @@ class WorkOrderControllerTest extends AbstractControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private WorkOrderService workOrderService;
-    @MockBean
+    @MockitoBean
     private WorkOrderMapper workOrderMapper;
-    @MockBean
+    @MockitoBean
     private UserService userService;
-    @MockBean
+    @MockitoBean
     private AssetService assetService;
-    @MockBean
+    @MockitoBean
     private LocationService locationService;
-    @MockBean
+    @MockitoBean
     private PartService partService;
-    @MockBean
+    @MockitoBean
     private FileMapper fileMapper;
     private User clientUser;
     private User nonClientUser;
@@ -138,7 +138,7 @@ class WorkOrderControllerTest extends AbstractControllerTest {
             setCurrentUser(clientUser);
             when(userService.whoami(any())).thenReturn(clientUser);
             when(workOrderService.getSearchCriteria(any(), any())).thenReturn(new com.grash.advancedsearch.SearchCriteria());
-            when(workOrderService.findBySearchCriteria(any())).thenReturn(
+            when(workOrderService.findBySearchCriteriaWithEntityGraph(any())).thenReturn(
                     new org.springframework.data.domain.PageImpl<>(Collections.emptyList()));
 
             mockMvc.perform(post("/work-orders/search")
@@ -628,7 +628,8 @@ class WorkOrderControllerTest extends AbstractControllerTest {
             WorkOrderBaseMiniDTO miniDto = new WorkOrderBaseMiniDTO();
             miniDto.setId(1L);
             miniDto.setTitle("Event WO");
-            CalendarEvent<WorkOrderBaseMiniDTO> event = new CalendarEvent<>("workOrder", miniDto, new Date());
+            CalendarEvent<WorkOrderBaseMiniDTO> event = new CalendarEvent<>("workOrder", miniDto, new Date(),
+                    new Date(new Date().getTime() + 36000));
             when(workOrderService.getEvents(any(), isNull(), eq(clientUser)))
                     .thenReturn(Collections.singletonList(event));
 

@@ -7,17 +7,6 @@ const getRuntimeValue = (
   return envValue || runtimeValue || defaultValue;
 };
 
-export const firebaseConfig = {
-  apiKey: getRuntimeValue('API_KEY'),
-  authDomain: getRuntimeValue('AUTH_DOMAIN'),
-  databaseURL: getRuntimeValue('DATABASE_URL'),
-  projectId: getRuntimeValue('PROJECT_ID'),
-  storageBucket: getRuntimeValue('STORAGE_BUCKET'),
-  messagingSenderId: getRuntimeValue('MESSAGING_SENDER_ID'),
-  appId: getRuntimeValue('ID'),
-  measurementId: getRuntimeValue('MEASUREMENT_ID')
-};
-
 export const googleMapsConfig = {
   apiKey: getRuntimeValue('GOOGLE_KEY')
 };
@@ -104,4 +93,15 @@ export const paddleEnvironment = getRuntimeValue('PADDLE_ENVIRONMENT') as
 export const recaptchaSiteKey = getRuntimeValue('RECAPTCHA_SITE_KEY');
 
 export const intercomId = getRuntimeValue('INTERCOM_ID');
+export const clarityId = getRuntimeValue('CLARITY_ID');
 export const ldapEnabled = getRuntimeValue('LDAP_ENABLED') === 'true';
+
+export const sentryDsn = getRuntimeValue('SENTRY_DSN');
+export const sentryEnvironment = getRuntimeValue(
+  'SENTRY_ENVIRONMENT',
+  'production'
+);
+export const sentryRelease = getRuntimeValue(
+  'SENTRY_RELEASE',
+  'atlas-frontend'
+);

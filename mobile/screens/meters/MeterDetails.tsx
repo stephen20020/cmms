@@ -1,4 +1,10 @@
-import { Alert, Image, Pressable, ScrollView, View as RNView } from 'react-native';
+import {
+  Alert,
+  Image,
+  Pressable,
+  ScrollView,
+  View as RNView
+} from 'react-native';
 import LoadingDialog from '../../components/LoadingDialog';
 import * as React from 'react';
 import { useContext, useEffect, useState } from 'react';
@@ -37,6 +43,7 @@ import useAuth from '../../hooks/useAuth';
 import { getCustomFieldValuesForDetails } from '../../models/form';
 import { PermissionEntity } from '../../models/role';
 import Reading from '../../models/reading';
+import { parseDecimalInput } from '../../utils/validators';
 
 export default function MeterDetails({
   navigation,
@@ -76,6 +83,10 @@ export default function MeterDetails({
     {
       label: t('reading_frequency'),
       value: t('every_frequency_days', { frequency: meter?.updateFrequency })
+    },
+    {
+      label: t('category'),
+      value: meter?.meterCategory?.name
     },
     ...getCustomFieldValuesForDetails(
       meter?.customFieldValues,
@@ -132,10 +143,15 @@ export default function MeterDetails({
 
   const handleEditReading = async () => {
     if (!editingReading) return;
+    const value = parseDecimalInput(editReadingValue);
+    if (isNaN(value)) {
+      showSnackBar(t('required_reading_value'), 'error');
+      return;
+    }
     try {
       await dispatch(
         updateReading(meter.id, editingReading.id, {
-          value: parseFloat(editReadingValue)
+          value
         })
       );
       showSnackBar(t('operation_success'), 'success');
@@ -161,6 +177,7 @@ export default function MeterDetails({
               label={t('reading')}
               value={editReadingValue}
               placeholder={t('meter_reading')}
+              keyboardType="decimal-pad"
               onChangeText={(newValue) => setEditReadingValue(newValue)}
               error={false}
               multiline={false}
@@ -209,12 +226,17 @@ export default function MeterDetails({
   }, [meter]);
 
   const onAddReading = () => {
+    const value = parseDecimalInput(readingValue);
+    if (isNaN(value)) {
+      showSnackBar(t('required_reading_value'), 'error');
+      return;
+    }
     setIsSubmitting(true);
-    dispatch(createReading(meter.id, { value: parseFloat(readingValue) }))
+    dispatch(createReading(meter.id, { value }))
       .then(() => {
         setAddedReading(true);
         setOpenModal(false);
-        onNewReading?.(parseFloat(readingValue));
+        onNewReading?.(value);
       })
       .finally(() => setIsSubmitting(false));
   };
@@ -239,6 +261,7 @@ export default function MeterDetails({
                 setReadingValue(newValue);
               }}
               disabled={isSubmitting}
+              keyboardType="decimal-pad"
               error={false}
               onBlur={function (e: any): void {}}
               multiline={false}

@@ -196,6 +196,8 @@ const ptBRJSON = {
   no_account_yet: 'Ainda não tem uma conta?',
   signup_here: 'Inscreva-se aqui',
   wrong_credentials: 'Credenciais incorretas fornecidas',
+  server_not_reachable:
+    'O servidor de backend não está acessível. Você pode aguardar a inicialização e tentar novamente.',
   lost_password: 'Perdeu a senha?',
   //work-orders
   link_wo: 'Vincular Ordens de Serviço',
@@ -1052,7 +1054,7 @@ const ptBRJSON = {
   po_emails: 'E-mails de Ordem de Compra',
   required_job_title: 'O campo de cargo é obrigatório',
   required_old_password: 'Por favor, forneça a senha atual.',
-  invalid_password: 'A senha é muito curta - deve ter pelo menos 8 caracteres.',
+  invalid_password: 'A senha é muito curta - deve ter pelo menos 12 caracteres.',
   required_new_password: 'Nenhuma senha fornecida.',
   passwords_must_match: 'As senhas devem coincidir',
   password_change_success: 'Senha alterada com sucesso',
@@ -1070,6 +1072,7 @@ const ptBRJSON = {
   account_deleted: 'Conta excluída com sucesso',
   account_delete_error: 'Erro ao excluir a conta',
   confirm_delete_account: 'Excluir conta',
+  delete_account_email_confirmation: 'Verifique seus e-mails para confirmar a exclusão da conta',
   notification_settings: 'Configurações de Notificações',
   notification_settings_description:
     'Gerencie detalhes relacionados às suas notificações',
@@ -1546,6 +1549,7 @@ const ptBRJSON = {
   reset: 'Redefinir',
   operation_success: 'A operação foi bem-sucedida',
   edit_reading: 'Editar leitura',
-  are_you_sure_delete_reading: 'Tem certeza de que deseja excluir esta leitura?'
+  are_you_sure_delete_reading: 'Tem certeza de que deseja excluir esta leitura?',
+  conflict_retry: 'O recurso foi modificado por outra solicitação. Por favor, tente novamente em 5 segundos.'
 };
 export default ptBRJSON;
