@@ -1,0 +1,32 @@
+name: Watch upstream releases
+
+on:
+  schedule:
+    - cron: "0 13 * * 1" # Mondays 13:00 UTC
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'stephen20020/cmms'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open an issue when upstream has a new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          latest=$(gh api repos/Grashjs/cmms/releases/latest --jq .tag_name 2>/dev/null \
+            || gh api repos/Grashjs/cmms/tags --jq '.[0].name')
+          echo "Upstream latest: $latest"
+          if gh api "repos/$REPO/git/ref/tags/$latest" >/dev/null 2>&1; then
+            echo "Already have $latest"; exit 0
+          fi
+          title="Upstream release $latest available"
+          if gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json number --jq 'length' | grep -qv '^0$'; then
+            echo "Issue already open"; exit 0
+          fi
+          gh issue create -R "$REPO" --title "$title" --body "Upstream [Grashjs/cmms](https://github.com/Grashjs/cmms/releases/tag/$latest) published **$latest**. Follow docs/UPSTREAM_SYNC.md to merge it into our branch."
